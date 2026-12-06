@@ -14,7 +14,8 @@ from werkzeug.serving import WSGIRequestHandler
 
 from app import DevelopmentRequestHandler, create_app
 from routes.auth import login_required
-from services.nova_chat import MELIOUS_BASE_URL, MELIOUS_MODEL, REPLY_TOKENS
+from services.nova_chat import CONTEXT_TOKEN_BUDGET, MELIOUS_BASE_URL, MELIOUS_MODEL, REPLY_TOKENS, context_messages
+from services.nova_memory import HISTORY_TURNS, NovaMemory
 from services.yandex_auth import AUTHORIZE_URL, PROFILE_URL, TOKEN_URL
 
 CLIENT_ID = "test-client-id"
@@ -35,6 +36,7 @@ def app(tmp_path):
         "SECRET_KEY": secrets.token_hex(32),
         "AUTH_DB_PATH": tmp_path / "auth.sqlite3",
         "NOVA_QUOTA_DB_PATH": tmp_path / "nova-quota.sqlite3",
+        "NOVA_MEMORY_DB_PATH": tmp_path / "nova-memory.sqlite3",
         "MELIOUS_API_KEY": "",
         "YANDEX_CLIENT_ID": CLIENT_ID,
         "YANDEX_CLIENT_SECRET": CLIENT_SECRET,
@@ -233,6 +235,92 @@ def test_nova_rate_limit_prevents_extra_provider_calls(app, client, monkeypatch)
         assert client.post("/api/nova/chat", json={"message": "Привет"}, headers=headers).status_code == 200
     assert client.post("/api/nova/chat", json={"message": "Привет"}, headers=headers).status_code == 429
     assert len(calls) == 6
+
+
+def test_nova_remembers_guest_turns_and_clears_only_the_current_memory(app, client, monkeypatch):
+    app.config["MELIOUS_API_KEY"] = "test-key"
+    requests_seen = []
+
+    def complete(request):
+        requests_seen.append(json.loads(request.content)["messages"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Запомнил."}}]})
+
+    mock_melious(monkeypatch, complete)
+    other = app.test_client()
+    headers, other_headers = nova_headers(client), nova_headers(other)
+    assert client.post("/api/nova/chat", json={"message": "Я изучаю C++"}, headers=headers).status_code == 200
+    assert other.post("/api/nova/chat", json={"message": "Я изучаю Python"}, headers=other_headers).status_code == 200
+    assert len(requests_seen[-1]) == 2
+    assert client.post("/api/nova/chat", json={"message": "Что я изучаю?"}, headers=headers).status_code == 200
+    assert requests_seen[-1][1:-1] == [
+        {"role": "user", "content": "Я изучаю C++"},
+        {"role": "assistant", "content": "Запомнил."},
+    ]
+    assert all(fact in requests_seen[-1][0]["content"] for fact in (
+        "Даниил Лиханов", "брейкинг", "IEEE 754", "Хаффмана", "/home/visitor/portfolio", "Telekinesis Lab",
+    ))
+    app.config["MELIOUS_API_KEY"] = ""
+    assert client.post("/api/nova/chat", json={"message": "/clear"}).status_code == 400
+    cleared = client.post("/api/nova/chat", json={"message": "/clear"}, headers=headers)
+    assert cleared.json == {"reply": "Память NOVA очищена."}
+    assert len(requests_seen) == 3
+    app.config["MELIOUS_API_KEY"] = "test-key"
+    assert client.post("/api/nova/chat", json={"message": "Снова привет"}, headers=headers).status_code == 200
+    assert len(requests_seen[-1]) == 2
+    assert other.post("/api/nova/chat", json={"message": "И что я изучаю?"}, headers=other_headers).status_code == 200
+    assert requests_seen[-1][1]["content"] == "Я изучаю Python"
+
+
+def test_nova_account_memory_follows_the_yandex_id_and_survives_new_sessions(app, client, provider, monkeypatch):
+    app.config["MELIOUS_API_KEY"] = "test-key"
+    requests_seen = []
+
+    def complete(request):
+        requests_seen.append(json.loads(request.content)["messages"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Хорошо."}}]})
+
+    mock_melious(monkeypatch, complete)
+    assert client.post("/api/nova/chat", json={"message": "История гостя"}, headers=nova_headers(client)).status_code == 200
+    sign_in(client)
+    assert client.post("/api/nova/chat", json={"message": "История аккаунта"}, headers=nova_headers(client)).status_code == 200
+    assert len(requests_seen[-1]) == 2
+    same_user = app.test_client()
+    sign_in(same_user)
+    assert same_user.post("/api/nova/chat", json={"message": "Продолжим"}, headers=nova_headers(same_user)).status_code == 200
+    assert requests_seen[-1][1]["content"] == "История аккаунта"
+    provider.profile_response = response({"id": "different-id", "client_id": CLIENT_ID, "display_name": "Алекс"})
+    other_user = app.test_client()
+    sign_in(other_user)
+    assert other_user.post("/api/nova/chat", json={"message": "Мой чат"}, headers=nova_headers(other_user)).status_code == 200
+    assert len(requests_seen[-1]) == 2
+
+
+def test_nova_memory_persists_and_clear_invalidates_an_inflight_reply(tmp_path):
+    path = tmp_path / "nova.sqlite3"
+    memory = NovaMemory(path)
+    token, history = memory.start("visitor")
+    assert history == []
+    assert NovaMemory(path).start("visitor") is None
+    assert memory.finish("visitor", token, "Первое", "Ответ")
+    reopened = NovaMemory(path)
+    pending, history = reopened.start("visitor")
+    assert history == [("Первое", "Ответ")]
+    memory.clear("visitor")
+    following, history = reopened.start("visitor")
+    assert history == []
+    assert not reopened.finish("visitor", pending, "Устаревшее", "Ответ")
+    assert reopened.finish("visitor", following, "Новое", "Ответ")
+
+
+@pytest.mark.parametrize("text", ["кратко", "🙂" * 320])
+def test_nova_context_keeps_complete_recent_turns_within_budget(text):
+    history = [(f"{index}: {text}", text) for index in range(HISTORY_TURNS)]
+    messages = context_messages("Что дальше?", history)
+    assert len(messages) <= 20
+    assert (len(messages) - 2) % 2 == 0
+    assert sum(len(message["content"].encode("utf-8")) + 16 for message in messages) + 32 + REPLY_TOKENS <= CONTEXT_TOKEN_BUDGET
+    assert messages[-3]["content"] == history[0][0]
+    assert messages[-1]["content"] == "Что дальше?"
 
 
 def test_magic_requires_session_and_login_returns_to_magic(client, provider):

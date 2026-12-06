@@ -4,6 +4,7 @@ from werkzeug.serving import WSGIRequestHandler
 from config import configure
 from routes import auth, main, nova
 from services.auth_store import AuthStore
+from services.nova_memory import NovaMemory
 from services.yandex_auth import YandexOAuth
 
 
@@ -11,6 +12,7 @@ def create_app(test_config=None):
     app = Flask(__name__, static_folder=None)
     configure(app, test_config)
     app.extensions["auth_store"] = AuthStore(app.config["AUTH_DB_PATH"])
+    app.extensions["nova_memory"] = NovaMemory(app.config["NOVA_MEMORY_DB_PATH"])
     app.extensions["yandex_oauth"] = YandexOAuth(
         app.config["YANDEX_CLIENT_ID"],
         app.config["YANDEX_CLIENT_SECRET"],

@@ -18,6 +18,7 @@ def configure(app, overrides=None):
         YANDEX_REQUEST_AVATAR=os.getenv("YANDEX_REQUEST_AVATAR", "").strip() == "1",
         YANDEX_REDIRECT_URI=os.getenv("YANDEX_REDIRECT_URI", "http://127.0.0.1:5000/auth/callback").strip(),
         MELIOUS_API_KEY=os.getenv("MELIOUS_API_KEY", "").strip(),
+        NOVA_MEMORY_DB_PATH=os.getenv("NOVA_MEMORY_DB_PATH", "").strip() or Path(app.instance_path) / "nova-memory.sqlite3",
         NOVA_QUOTA_DB_PATH=Path(app.instance_path) / "nova-quota.sqlite3",
         AUTH_DB_PATH=os.getenv("AUTH_DB_PATH", "").strip() or Path(app.instance_path) / "portfolio-auth.sqlite3",
         OAUTH_STATE_TTL_SECONDS=600,
