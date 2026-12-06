@@ -1,3 +1,5 @@
+import { INPUT } from "./settings.mjs";
+
 export class Diagnostics {
     constructor(panel) {
         this.fields = Object.fromEntries([...panel.querySelectorAll("[data-metric]")]
@@ -76,32 +78,46 @@ export class MarkerInterpolation {
     slots = new Map();
     visible = [];
 
-    update(markers, time) {
-        this.pending = true;
-        for (const id of this.slots.keys()) {
-            if (!markers.some(marker => marker.id === id)) this.slots.delete(id);
+    update(markers, time, camera = false) {
+        if (!camera || markers.some(marker => !this.slots.has(marker.id))) {
+            for (const id of this.slots.keys()) {
+                if (!markers.some(marker => marker.id === id)) {
+                    this.slots.delete(id);
+                    this.pending = true;
+                }
+            }
         }
-        this.visible.length = 0;
         for (const marker of markers) {
             let slot = this.slots.get(marker.id);
             if (!slot) {
                 slot = { id: marker.id, at: time, point: { ...marker.point }, origin: { ...marker.point }, goal: marker.point };
                 this.slots.set(marker.id, slot);
+                this.pending = true;
             }
             Object.assign(slot.origin, slot.point);
             slot.goal = marker.point;
             slot.at = time;
+            slot.blend = camera ? INPUT.markerBlendMs : 0;
+            slot.expires = camera ? time + INPUT.markerGraceMs : Infinity;
+            if (slot.closed !== marker.closed || slot.holding !== marker.holding) this.pending = true;
             slot.closed = marker.closed;
             slot.holding = marker.holding;
-            this.visible.push(slot);
         }
     }
 
     frame(time) {
         this.dirty = this.pending;
         this.pending = false;
-        for (const { at, origin, goal, point } of this.visible) {
-            const alpha = Math.min(1, Math.max(0, time - at) / 25);
+        this.visible.length = 0;
+        for (const [id, slot] of this.slots) {
+            if (time >= slot.expires) {
+                this.slots.delete(id);
+                this.dirty = true;
+                continue;
+            }
+            this.visible.push(slot);
+            const { at, origin, goal, point, blend } = slot;
+            const alpha = blend ? Math.min(1, Math.max(0, time - at) / blend) : 1;
             const x = origin.x + (goal.x - origin.x) * alpha;
             const y = origin.y + (goal.y - origin.y) * alpha;
             if (point.x !== x || point.y !== y) this.dirty = true;

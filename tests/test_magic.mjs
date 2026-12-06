@@ -4,6 +4,7 @@ import { Quaternion, Vector3 } from "../js/magic/vendor/three/build/three.module
 import { HandIdentity, Pinch, palmOrientation, pointerToScreen, toNdc } from "../js/magic/gestures.mjs";
 import { GrabController } from "../js/magic/grab.mjs";
 import { apparentPalmSize, depthOffset, twoHandScale } from "../js/magic/depth.mjs";
+import { MarkerInterpolation } from "../js/magic/diagnostics.mjs";
 import { MotionHistory } from "../js/magic/motion.mjs";
 import { createPhysics, LIMITS } from "../js/magic/physics.mjs";
 
@@ -56,6 +57,44 @@ test("hand identities survive reversed detection order and crossing positions", 
     assert.deepEqual(delayed.map(hand => hand.id), [left.id, right.id]);
     update(378, []);
     assert.notEqual(update(650, [["Left", 0.52]])[0].id, left.id);
+});
+
+test("camera pointer rejects stationary jitter and responds on the first moving sample", () => {
+    const tracker = new HandIdentity();
+    const measure = (time, x, y = 0) => {
+        const points = landmarks(x, 0.5).map(point => ({ x: point.x, y: point.y + y }));
+        return tracker.update({ landmarks: [points] }, time, 4 / 3)[0].point;
+    };
+    const start = measure(0, 0.5);
+    for (let frame = 1; frame < 9; frame++) {
+        const jitter = frame % 2 ? 0.0025 : -0.0025;
+        assert.deepEqual(measure(frame * 33, 0.5 + jitter, -jitter), start);
+    }
+    const moved = measure(297, 0.38, -0.1);
+    assert.ok(moved.x > 0.61 && moved.y < 0.41);
+    const reversed = measure(330, 0.63, 0.1);
+    assert.ok(reversed.x < 0.38 && reversed.y > 0.59);
+});
+
+test("camera markers survive dropped samples and mouse markers update immediately", () => {
+    const cursor = new MarkerInterpolation();
+    const mark = (id, x) => ({ id, point: { x, y: 0.5 } });
+    cursor.update([mark(1, 0.5)], 0, true);
+    cursor.update([mark(1, 0.6)], 33, true);
+    assert.equal(cursor.frame(45)[0].point.x, 0.6);
+    cursor.update([], 65, true);
+    assert.equal(cursor.frame(100)[0].point.x, 0.6);
+    assert.equal(cursor.frame(190).length, 0);
+    assert.equal(cursor.dirty, true);
+
+    cursor.update([mark(1, 0.4)], 200, true);
+    cursor.update([mark(2, 0.7)], 230, true);
+    assert.deepEqual(cursor.frame(231).map(marker => marker.id), [2]);
+    cursor.update([mark("mouse", 0.4)], 250);
+    cursor.update([mark("mouse", 0.8)], 251);
+    assert.equal(cursor.frame(251)[0].point.x, 0.8);
+    cursor.update([], 252);
+    assert.equal(cursor.frame(252).length, 0);
 });
 
 test("normalized landmarks drive a pinch only after a stable open hand", () => {

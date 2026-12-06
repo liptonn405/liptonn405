@@ -95,9 +95,9 @@ async function mount() {
     let waitingForTracking = false;
     let displayedGrab = null;
 
-    function applyHands(hands, time) {
+    function applyHands(hands, time, fromCamera = false) {
         grab.update(hands, time);
-        interpolation.update(grab.markers, time);
+        interpolation.update(grab.markers, time, fromCamera);
     }
 
     function showHandCount(count) {
@@ -151,7 +151,7 @@ async function mount() {
         waitingForTracking = false;
         const hands = identity.update(result, time, video.videoWidth / video.videoHeight);
         showHandCount(hands.length);
-        applyHands(hands, lastTracking);
+        applyHands(hands, lastTracking, true);
         if (previewToggle.checked) showSkeleton(hands);
         const detail = grab.hint || (grab.state === "tracking_lost" ? "Рука скрылась. Удерживаем последнюю безопасную позу."
             : grab.state === "grab_one" ? "Поверни кисть для вращения или двигай рукой для перемещения."

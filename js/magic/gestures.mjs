@@ -10,6 +10,15 @@ const distance = (a, b, aspect = 1) => Math.hypot((a.x - b.x) * aspect, a.y - b.
 const blend = (from, to, alpha) => from + (to - from) * alpha;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
+function cursorPoint(previous, sample, elapsed, aspect) {
+    const gap = distance(previous, sample, aspect);
+    if (gap <= INPUT.cursorDeadZone) return previous;
+    const speed = gap * 1000 / elapsed;
+    const tau = blend(INPUT.nearSmoothingMs, INPUT.fastSmoothingMs, Math.min(1, speed / 1.2));
+    const alpha = (1 - Math.exp(-elapsed / tau)) * (1 - INPUT.cursorDeadZone / gap);
+    return { x: blend(previous.x, sample.x, alpha), y: blend(previous.y, sample.y, alpha) };
+}
+
 export function pointerToScreen({ x, y }, mirrored = false) {
     return { x: clamp(mirrored ? 1 - x : x, 0, 1), y: clamp(y, 0, 1) };
 }
@@ -145,13 +154,10 @@ export class HandIdentity {
                 this.tracks.push(track);
             }
             const dt = clamp(time - track.seen, 1, 200);
-            const speed = distance(track.tip, sample.tip) * 1000 / dt;
-            const tau = blend(INPUT.nearSmoothingMs, INPUT.fastSmoothingMs, Math.min(1, speed / 1.8));
-            const alpha = 1 - Math.exp(-dt / tau);
             track.dx = blend(track.dx, clamp((sample.palm.x - track.palm.x) / dt, -0.003, 0.003), 0.52);
             track.dy = blend(track.dy, clamp((sample.palm.y - track.palm.y) / dt, -0.003, 0.003), 0.52);
             track.palm = sample.palm;
-            track.tip = { x: blend(track.tip.x, sample.tip.x, alpha), y: blend(track.tip.y, sample.tip.y, alpha) };
+            track.tip = cursorPoint(track.tip, sample.tip, dt, aspect);
             track.ratio = blend(track.ratio, sample.ratio, 1 - Math.exp(-dt / 26));
             if (sample.palmSize !== null) {
                 track.palmSize = smooth(track.palmSize ?? sample.palmSize, sample.palmSize, dt, 40);
