@@ -1,3 +1,4 @@
+import re
 import secrets
 import sqlite3
 import time
@@ -7,6 +8,16 @@ from pathlib import Path
 HISTORY_TURNS = 9
 STORED_TURNS = 50
 LEASE_SECONDS = 90
+
+_FIRST_NAME = r"(?:дани[и]?л(?:а|у|ом|е)?|dani{1,2}l)"
+_LAST_NAME = r"(?:лиханов(?:а|у|ым|е)?|lik?hanov)"
+_OWNER_NAME = re.compile(
+    rf"\b(?:{_FIRST_NAME}\s+{_LAST_NAME}|{_LAST_NAME}(?:\s+{_FIRST_NAME})?)\b", re.IGNORECASE,
+)
+
+
+def anonymize_owner(text):
+    return _OWNER_NAME.sub("автор портфолио", text)
 
 
 class NovaMemory:
@@ -28,6 +39,14 @@ class NovaMemory:
                     expires_at REAL NOT NULL
                 );
             """)
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                db.create_function("anonymize_owner", 1, anonymize_owner, deterministic=True)
+                db.execute("""
+                    UPDATE nova_turns
+                    SET message = anonymize_owner(message), reply = anonymize_owner(reply)
+                    WHERE message != anonymize_owner(message) OR reply != anonymize_owner(reply)
+                """)
+                db.execute("PRAGMA user_version = 1")
 
     @contextmanager
     def connection(self):
@@ -54,7 +73,10 @@ class NovaMemory:
         with self.connection() as db:
             if not self.release(db, owner, token):
                 return False
-            db.execute("INSERT INTO nova_turns (owner, message, reply) VALUES (?, ?, ?)", (owner, message, reply))
+            db.execute(
+                "INSERT INTO nova_turns (owner, message, reply) VALUES (?, ?, ?)",
+                (owner, anonymize_owner(message), anonymize_owner(reply)),
+            )
             db.execute(
                 """DELETE FROM nova_turns WHERE id IN (
                        SELECT id FROM nova_turns WHERE owner = ? ORDER BY id DESC LIMIT -1 OFFSET ?

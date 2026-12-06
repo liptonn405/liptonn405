@@ -6,6 +6,7 @@ from pathlib import Path
 
 from openai import APIConnectionError, APIResponseValidationError, APIStatusError, APITimeoutError
 from openai import DefaultHttpxClient, OpenAI
+from services.nova_memory import anonymize_owner
 
 MELIOUS_BASE_URL = "https://api.melious.ai/v1"
 MELIOUS_MODEL = "qwen3.5-9b"
@@ -66,6 +67,7 @@ def context_messages(message, history, instruction=""):
     def allowance(text):
         return len(text.encode("utf-8")) + 16
 
+    message = anonymize_owner(message)
     system_message = SYSTEM_MESSAGE + instruction
     remaining = CONTEXT_TOKEN_BUDGET - REPLY_TOKENS - 32 - allowance(system_message) - allowance(message)
     if remaining < 0:
@@ -74,6 +76,7 @@ def context_messages(message, history, instruction=""):
     for previous, reply in history:
         if unexpected_script(previous, reply):
             continue
+        previous, reply = anonymize_owner(previous), anonymize_owner(reply)
         cost = allowance(previous) + allowance(reply)
         if cost > remaining:
             break
@@ -88,6 +91,8 @@ def context_messages(message, history, instruction=""):
 
 
 def ask_melious(api_key, message, history):
+    if re.fullmatch(r"(?:привет[,!\s]+)?(?:кто ты|ты кто)[?!.\s]*", message, re.IGNORECASE):
+        return "Я NOVA, цифровой помощник этого сайта. Могу рассказать о его разделах и ответить на вопросы."
     messages = context_messages(message, history)
     started = time.monotonic()
     try:
@@ -144,6 +149,7 @@ def ask_melious(api_key, message, history):
 
     if unexpected_script(message, reply):
         raise NovaChatError("NOVA не смог дать связный ответ. Попробуй переформулировать вопрос.", 502)
+    reply = anonymize_owner(reply)
     return reply if len(reply) <= REPLY_LIMIT else reply[:REPLY_LIMIT - 1].rstrip() + "…"
 
 

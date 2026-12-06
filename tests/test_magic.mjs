@@ -80,10 +80,14 @@ test("camera markers survive dropped samples and mouse markers update immediatel
     const cursor = new MarkerInterpolation();
     const mark = (id, x) => ({ id, point: { x, y: 0.5 } });
     cursor.update([mark(1, 0.5)], 0, true);
+    cursor.frame(33);
     cursor.update([mark(1, 0.6)], 33, true);
-    assert.equal(cursor.frame(45)[0].point.x, 0.6);
+    const first = cursor.frame(45)[0].point.x;
+    const second = cursor.frame(61)[0].point.x;
+    assert.ok(first > 0.5 && second > first && second < 0.6);
     cursor.update([], 65, true);
-    assert.equal(cursor.frame(100)[0].point.x, 0.6);
+    const afterDrop = cursor.frame(100)[0].point.x;
+    assert.ok(afterDrop > second && afterDrop < 0.6);
     assert.equal(cursor.frame(190).length, 0);
     assert.equal(cursor.dirty, true);
 
@@ -176,10 +180,10 @@ test("one-hand wrist rotation and translation are independent and rebind without
     control.update([at(0.25, 0.5, 0.32)], 33);
     assert.ok(physics.current.rotation.angleTo(origin.rotation) < 1e-6);
 
-    for (let t = 66; t <= 330; t += 33) control.update([at(0.25, 0.5, 1.1)], t);
+    for (let t = 66; t <= 330; t += 33) control.update([at(0.25, 0.5, 0.65)], t);
     assert.ok(distance(physics.current.position, origin.position) < 1e-10);
     const camera = control.scene.camera.quaternion;
-    const wanted = camera.clone().multiply(orientation(0.8)).multiply(camera.clone().invert());
+    const wanted = camera.clone().multiply(orientation(0.35 * 2.2)).multiply(camera.clone().invert());
     assert.ok(physics.current.rotation.angleTo(wanted) < 0.06);
     assert.equal(physics.current.scale, 1);
     const turned = physics.current.rotation;

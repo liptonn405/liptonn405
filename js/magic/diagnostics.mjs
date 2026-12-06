@@ -90,14 +90,12 @@ export class MarkerInterpolation {
         for (const marker of markers) {
             let slot = this.slots.get(marker.id);
             if (!slot) {
-                slot = { id: marker.id, at: time, point: { ...marker.point }, origin: { ...marker.point }, goal: marker.point };
+                slot = { id: marker.id, lastFrame: time, point: { ...marker.point } };
                 this.slots.set(marker.id, slot);
                 this.pending = true;
             }
-            Object.assign(slot.origin, slot.point);
             slot.goal = marker.point;
-            slot.at = time;
-            slot.blend = camera ? INPUT.markerBlendMs : 0;
+            slot.camera = camera;
             slot.expires = camera ? time + INPUT.markerGraceMs : Infinity;
             if (slot.closed !== marker.closed || slot.holding !== marker.holding) this.pending = true;
             slot.closed = marker.closed;
@@ -116,10 +114,15 @@ export class MarkerInterpolation {
                 continue;
             }
             this.visible.push(slot);
-            const { at, origin, goal, point, blend } = slot;
-            const alpha = blend ? Math.min(1, Math.max(0, time - at) / blend) : 1;
-            const x = origin.x + (goal.x - origin.x) * alpha;
-            const y = origin.y + (goal.y - origin.y) * alpha;
+            const { goal, point, camera, lastFrame } = slot;
+            const dt = Math.min(60, Math.max(0, time - lastFrame));
+            slot.lastFrame = Math.max(lastFrame, time);
+            const dx = goal.x - point.x;
+            const dy = goal.y - point.y;
+            const settle = Math.abs(dx) + Math.abs(dy) < 0.00025;
+            const alpha = camera && !settle ? 1 - Math.exp(-dt / INPUT.markerSmoothingMs) : 1;
+            const x = point.x + dx * alpha;
+            const y = point.y + dy * alpha;
             if (point.x !== x || point.y !== y) this.dirty = true;
             point.x = x;
             point.y = y;

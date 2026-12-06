@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from "./vendor/three/build/three.module.min.js";
 import { TRACKING_GRACE } from "./gestures.mjs";
+import { rotationVector } from "./motion.mjs";
 
 import { clamp, depthOffset, smooth, twoHandScale } from "./depth.mjs";
 import { INPUT } from "./settings.mjs";
@@ -7,6 +8,8 @@ import { INPUT } from "./settings.mjs";
 const center = (a, b) => a.clone().add(b).multiplyScalar(0.5);
 
 export class GrabController {
+    wristAxis = new Vector3();
+
     constructor(scene, physics) {
         this.scene = scene;
         this.physics = physics;
@@ -81,7 +84,17 @@ export class GrabController {
             grab.wristRotation = current;
             return current;
         }
-        const wanted = wrist.multiply(grab.wristReference).multiply(grab.wristRotation).normalize();
+        const axis = rotationVector(wrist.clone().multiply(grab.wristReference), this.wristAxis);
+        const angle = axis.length();
+        const wanted = angle > 1e-6
+            ? new Quaternion().setFromAxisAngle(axis.divideScalar(angle), angle * INPUT.wristRotationGain)
+                .multiply(grab.wristRotation).normalize()
+            : grab.wristRotation;
+        // Move the reference before the shortest quaternion arc wraps at 180 degrees.
+        if (angle >= INPUT.wristRebindAngle) {
+            grab.wristReference = wrist.invert();
+            grab.wristRotation = wanted;
+        }
         if (wanted.angleTo(current) < INPUT.wristDeadZone) return current;
         return current.clone().slerp(wanted, 1 - Math.exp(-dt / INPUT.wristSmoothingMs));
     }

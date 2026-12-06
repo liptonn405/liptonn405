@@ -292,7 +292,7 @@ def test_nova_remembers_guest_turns_and_clears_only_the_current_memory(app, clie
         {"role": "assistant", "content": "Запомнил."},
     ]
     assert all(fact in requests_seen[-1][0]["content"] for fact in (
-        "Даниил Лиханов", "брейкинг", "IEEE 754", "Хаффмана", "/home/visitor/portfolio", "Telekinesis Lab",
+        "цифровой помощник", "брейкинг", "IEEE 754", "Хаффмана", "/home/visitor/portfolio", "Telekinesis Lab",
     ))
     app.config["MELIOUS_API_KEY"] = ""
     assert client.post("/api/nova/chat", json={"message": "/clear"}).status_code == 400
@@ -345,6 +345,42 @@ def test_nova_memory_persists_and_clear_invalidates_an_inflight_reply(tmp_path):
     assert history == []
     assert not reopened.finish("visitor", pending, "Устаревшее", "Ответ")
     assert reopened.finish("visitor", following, "Новое", "Ответ")
+
+
+def test_nova_intro_and_existing_history_omit_owner_name(app, client, monkeypatch, tmp_path):
+    app.config["MELIOUS_API_KEY"] = "test-key"
+    calls = []
+
+    def complete(request):
+        body = request.content.decode()
+        calls.append(body)
+        assert "Лиханов" not in body
+        assert "цифровой помощник этого сайта" in body
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "Я помощник создателя Даниила Лиханова."}}],
+        })
+
+    mock_melious(monkeypatch, complete)
+    result = client.post("/api/nova/chat", json={"message": "Кто ты?"}, headers=nova_headers(client))
+    assert result.status_code == 200
+    assert result.json["reply"].startswith("Я NOVA, цифровой помощник")
+    assert "создателя" not in result.json["reply"]
+    assert not calls
+    result = client.post("/api/nova/chat", json={"message": "Чем ты можешь помочь?"}, headers=nova_headers(client))
+    assert result.status_code == 200 and len(calls) == 1
+    assert "Лиханов" not in result.json["reply"]
+
+    path = tmp_path / "legacy.sqlite3"
+    memory = NovaMemory(path)
+    with memory.connection() as db:
+        db.execute("PRAGMA user_version = 0")
+        db.execute("INSERT INTO nova_turns (owner, message, reply) VALUES (?, ?, ?)", (
+            "visitor", "Кто такой Даниил Лиханов?", "Он автор этого сайта.",
+        ))
+    _, history = NovaMemory(path).start("visitor")
+    assert history == [("Кто такой автор портфолио?", "Он автор этого сайта.")]
+    with memory.connection() as db:
+        assert "Лиханов" not in db.execute("SELECT message FROM nova_turns").fetchone()[0]
 
 
 @pytest.mark.parametrize("text", ["кратко", "🙂" * 320])
