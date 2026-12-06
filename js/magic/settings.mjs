@@ -5,6 +5,8 @@ export const INPUT = {
     depthDeadZone: 0.035,
     depthSmoothingMs: 76,
     maxDepthOffset: 3.3,
+    wristSmoothingMs: 65,
+    wristDeadZone: 0.045,
     scaleDeadZone: 0.025,
     scaleSmoothingMs: 62,
     minScale: 0.5,

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Quaternion, Vector3 } from "../js/magic/vendor/three/build/three.module.min.js";
-import { HandIdentity, Pinch, pointerToScreen, toNdc } from "../js/magic/gestures.mjs";
+import { HandIdentity, Pinch, palmOrientation, pointerToScreen, toNdc } from "../js/magic/gestures.mjs";
 import { GrabController } from "../js/magic/grab.mjs";
 import { apparentPalmSize, depthOffset, twoHandScale } from "../js/magic/depth.mjs";
 import { MotionHistory } from "../js/magic/motion.mjs";
@@ -76,6 +76,7 @@ test("normalized landmarks drive a pinch only after a stable open hand", () => {
 
 function fixture() {
     const scene = {
+        camera: { quaternion: new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.4) },
         normal: new Vector3(0, 0, 1),
         project: (point, depth) => new Vector3(point.x * 10, point.y * 10, depth),
         angle: vector => Math.atan2(vector.y, vector.x),
@@ -99,6 +100,66 @@ function fixture() {
 
 const hand = (id, x, y, edge = null) => ({ id, point: { x, y }, closed: edge !== "release", edge });
 const distance = (a, b) => a.distanceTo(b);
+
+test("world palm orientation follows three axes and ignores position and hand size", () => {
+    const points = Array.from({ length: 21 }, () => new Vector3());
+    points[0].set(0, 0.05, 0);
+    points[5].set(-0.035, -0.035, 0);
+    points[9].set(0, -0.04, 0);
+    points[17].set(0.035, -0.03, 0);
+    const original = palmOrientation(points);
+    for (const axis of [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)]) {
+        const turn = new Quaternion().setFromAxisAngle(axis, 0.7);
+        const moved = points.map(point => point.clone().multiplyScalar(1.3).applyQuaternion(turn).addScalar(0.2));
+        moved[4].setScalar(-0.2);
+        moved[8].setScalar(0.3);
+        assert.ok(palmOrientation(moved).angleTo(turn.clone().multiply(original)) < 1e-6);
+    }
+
+    const tracker = new HandIdentity();
+    const update = (time, ratio) => tracker.update({ landmarks: [landmarks(0.4, ratio)], worldLandmarks: [points] }, time, 1)[0];
+    assert.equal(update(0, 0.6).orientation, null);
+    update(70, 0.6);
+    update(120, 0.12);
+    assert.ok(update(195, 0.12).orientation.angleTo(original) < 1e-6);
+    assert.equal(palmOrientation(points.map(() => new Vector3())), null);
+});
+
+test("one-hand wrist rotation and translation are independent and rebind without jumping", () => {
+    const [control, physics] = fixture();
+    const axis = new Vector3(0, 1, 0);
+    const orientation = angle => new Quaternion().setFromAxisAngle(axis, angle);
+    const at = (x, y, angle, edge) => ({
+        ...hand(1, x, y, edge), orientation: angle == null ? null : orientation(angle),
+    });
+    const origin = physics.current;
+    control.update([at(0.25, 0.5, 0.3, "pinch")], 0);
+    control.update([at(0.25, 0.5, 0.32)], 33);
+    assert.ok(physics.current.rotation.angleTo(origin.rotation) < 1e-6);
+
+    for (let t = 66; t <= 330; t += 33) control.update([at(0.25, 0.5, 1.1)], t);
+    assert.ok(distance(physics.current.position, origin.position) < 1e-10);
+    const camera = control.scene.camera.quaternion;
+    const wanted = camera.clone().multiply(orientation(0.8)).multiply(camera.clone().invert());
+    assert.ok(physics.current.rotation.angleTo(wanted) < 0.06);
+    assert.equal(physics.current.scale, 1);
+    const turned = physics.current.rotation;
+
+    control.update([at(0.37, 0.38, null)], 363);
+    assert.ok(physics.current.position.x > origin.position.x);
+    assert.ok(physics.current.position.y < origin.position.y);
+    assert.ok(physics.current.rotation.angleTo(turned) < 1e-6);
+    control.update([at(0.2, 0.56, -0.8)], 396);
+    assert.ok(physics.current.position.x < origin.position.x);
+    assert.ok(physics.current.position.y > origin.position.y);
+    assert.ok(physics.current.rotation.angleTo(turned) < 1e-6);
+    control.update([], 429);
+    control.update([at(0.2, 0.56, 1.7)], 462);
+    assert.ok(physics.current.rotation.angleTo(turned) < 1e-6);
+    control.update([at(0.2, 0.56, 1.7, "release")], 495);
+    assert.equal(control.state, "release");
+    assert.deepEqual(physics.released.velocity.toArray(), [3, 1, -2]);
+});
 
 test("two-hand mode is intentional, transforms around the midpoint and rebinds without a jump", () => {
     const [control, physics] = fixture();

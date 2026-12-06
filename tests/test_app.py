@@ -194,6 +194,41 @@ def test_nova_requires_csrf_valid_message_and_configured_key(client):
     assert "ключ Melious" in unconfigured.json["error"]
 
 
+@pytest.mark.parametrize("second_reply", ["Это портфолио Даниила Лиханова.", "Снова混合."])
+def test_nova_retries_mixed_script_once_and_keeps_only_valid_answers(app, client, monkeypatch, second_reply):
+    app.config["MELIOUS_API_KEY"] = "test-key"
+    calls = []
+
+    def complete(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        answer = ("Это портфолио混合.", second_reply, "Здесь есть раздел проектов.")[len(calls) - 1]
+        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}]})
+
+    mock_melious(monkeypatch, complete)
+    headers = nova_headers(client)
+    result = client.post("/api/nova/chat", json={"message": "Что это за сайт?"}, headers=headers)
+    assert len(calls) == 2
+    assert calls[1]["messages"][-1] == calls[0]["messages"][-1]
+    assert "используя кириллицу" in calls[1]["messages"][0]["content"]
+    valid = second_reply.startswith("Это")
+    assert result.status_code == (200 if valid else 502)
+    assert "混合" not in result.get_data(as_text=True)
+    followup = client.post("/api/nova/chat", json={"message": "А что в проектах?"}, headers=headers)
+    assert followup.status_code == 200
+    assert len(calls[2]["messages"]) == (4 if valid else 2)
+
+
+def test_nova_context_skips_old_mixed_answers_and_preserves_requested_translation():
+    messages = context_messages("А дальше?", [
+        ("Расскажи о проектах", "Есть 项目 проектов."),
+        ("Переведи «привет» на китайский", "你好"),
+    ])
+    assert [entry["content"] for entry in messages[1:]] == [
+        "Переведи «привет» на китайский", "你好", "А дальше?",
+    ]
+
+
 @pytest.mark.parametrize(("upstream_status", "data", "status", "message"), [
     (429, {"error": {"type": "billing_error", "code": "billing_insufficient_balance"}}, 402, "баланс Melious"),
     (429, {"error": {"code": "insufficient_quota"}}, 402, "баланс Melious"),

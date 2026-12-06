@@ -1,3 +1,4 @@
+import re
 import sqlite3
 import time
 from contextlib import closing
@@ -11,6 +12,13 @@ MELIOUS_MODEL = "qwen3.5-9b"
 REPLY_TOKENS = 100
 REPLY_LIMIT = 320
 CONTEXT_TOKEN_BUDGET = 8192
+CYRILLIC = re.compile(r"[\u0400-\u052f]")
+FOREIGN_SCRIPT = re.compile(r"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\U00020000-\U000323af]")
+LANGUAGE_REQUEST = re.compile(
+    r"\b(?:переведи|напиши|ответь|скажи|покажи)\b[^.!?\n]{0,80}"
+    r"\b(?:китайск\w*|японск\w*|корейск\w*|тайск\w*|лаосск\w*|иероглиф\w*)\b",
+    re.IGNORECASE,
+)
 PROMPT_DIR = Path(__file__).parent
 SYSTEM_MESSAGE = (
     (PROMPT_DIR / "nova_system_prompt.txt").read_text(encoding="utf-8").strip()
@@ -44,23 +52,35 @@ def reserve_request(path, visitor):
         raise NovaChatError("NOVA временно недоступен. Попробуй чуть позже.", 503) from None
 
 
-def context_messages(message, history):
+def unexpected_script(message, reply):
+    return bool(
+        CYRILLIC.search(message)
+        and not FOREIGN_SCRIPT.search(message)
+        and not LANGUAGE_REQUEST.search(message)
+        and FOREIGN_SCRIPT.search(reply)
+    )
+
+
+def context_messages(message, history, instruction=""):
     # Budget one token per UTF-8 byte plus room for the Qwen role wrappers.
     def allowance(text):
         return len(text.encode("utf-8")) + 16
 
-    remaining = CONTEXT_TOKEN_BUDGET - REPLY_TOKENS - 32 - allowance(SYSTEM_MESSAGE) - allowance(message)
+    system_message = SYSTEM_MESSAGE + instruction
+    remaining = CONTEXT_TOKEN_BUDGET - REPLY_TOKENS - 32 - allowance(system_message) - allowance(message)
     if remaining < 0:
         raise NovaChatError("Контекст NOVA превышает допустимый объём.", 503)
     recent = []
     for previous, reply in history:
+        if unexpected_script(previous, reply):
+            continue
         cost = allowance(previous) + allowance(reply)
         if cost > remaining:
             break
         recent.append((previous, reply))
         remaining -= cost
 
-    messages = [{"role": "system", "content": SYSTEM_MESSAGE}]
+    messages = [{"role": "system", "content": system_message}]
     for previous, reply in reversed(recent):
         messages.extend(({"role": "user", "content": previous}, {"role": "assistant", "content": reply}))
     messages.append({"role": "user", "content": message})
@@ -68,6 +88,8 @@ def context_messages(message, history):
 
 
 def ask_melious(api_key, message, history):
+    messages = context_messages(message, history)
+    started = time.monotonic()
     try:
         with OpenAI(
             base_url=MELIOUS_BASE_URL,
@@ -78,10 +100,27 @@ def ask_melious(api_key, message, history):
         ) as client:
             response = client.chat.completions.create(
                 model=MELIOUS_MODEL,
-                messages=context_messages(message, history),
+                messages=messages,
                 max_tokens=REPLY_TOKENS,
                 reasoning_effort="none",
+                temperature=0.25,
             )
+            reply = completion_text(response)
+            remaining = 24 - (time.monotonic() - started)
+            if unexpected_script(message, reply) and remaining >= 2:
+                # Retry without repeating the broken completion in the prompt.
+                response = client.with_options(timeout=remaining).chat.completions.create(
+                    model=MELIOUS_MODEL,
+                    messages=context_messages(
+                        message, history,
+                        "\nДай связный ответ на последний вопрос на том же языке, используя кириллицу. "
+                        "Используй латиницу только для оригинальных названий, команд и терминов.",
+                    ),
+                    max_tokens=REPLY_TOKENS,
+                    reasoning_effort="none",
+                    temperature=0.1,
+                )
+                reply = completion_text(response)
     except APITimeoutError:
         raise NovaChatError("NOVA не успел ответить. Попробуй ещё раз.", 504) from None
     except APIConnectionError:
@@ -103,6 +142,12 @@ def ask_melious(api_key, message, history):
     except (APIResponseValidationError, ValueError):
         raise NovaChatError("Melious вернул некорректный ответ. Попробуй ещё раз.", 502) from None
 
+    if unexpected_script(message, reply):
+        raise NovaChatError("NOVA не смог дать связный ответ. Попробуй переформулировать вопрос.", 502)
+    return reply if len(reply) <= REPLY_LIMIT else reply[:REPLY_LIMIT - 1].rstrip() + "…"
+
+
+def completion_text(response):
     choices = getattr(response, "choices", None)
     if not isinstance(choices, list) or not choices:
         raise NovaChatError("NOVA вернул пустой ответ. Попробуй ещё раз.", 502)
@@ -116,5 +161,4 @@ def ask_melious(api_key, message, history):
     except UnicodeEncodeError:
         raise NovaChatError("Melious вернул некорректный ответ. Попробуй ещё раз.", 502) from None
 
-    reply = content.strip()
-    return reply if len(reply) <= REPLY_LIMIT else reply[:REPLY_LIMIT - 1].rstrip() + "…"
+    return content.strip()

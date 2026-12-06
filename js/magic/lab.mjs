@@ -154,6 +154,7 @@ async function mount() {
         applyHands(hands, lastTracking);
         if (previewToggle.checked) showSkeleton(hands);
         const detail = grab.hint || (grab.state === "tracking_lost" ? "Рука скрылась. Удерживаем последнюю безопасную позу."
+            : grab.state === "grab_one" ? "Поверни кисть для вращения или двигай рукой для перемещения."
             : hands.length ? "Наведи маркер на предмет и соедини пальцы." : "Руки не найдены. Покажи ладонь перед камерой.");
         setMessage(detail);
     }, diagnostics);

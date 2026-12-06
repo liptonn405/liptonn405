@@ -1,3 +1,4 @@
+import { Matrix4, Quaternion, Vector3 } from "./vendor/three/build/three.module.min.js";
 import { apparentPalmSize, smooth } from "./depth.mjs";
 import { INPUT } from "./settings.mjs";
 
@@ -15,6 +16,24 @@ export function pointerToScreen({ x, y }, mirrored = false) {
 
 export function toNdc({ x, y }) {
     return { x: x * 2 - 1, y: 1 - y * 2 };
+}
+
+export function palmOrientation(world) {
+    if (world?.length !== 21) return null;
+    const palm = [0, 5, 9, 17].map(index => world[index]);
+    if (palm.some(point => ![point?.x, point?.y, point?.z].every(Number.isFinite))) return null;
+    // MediaPipe x points right, y down and z away. The mirrored camera view reverses all three.
+    const [wrist, index, middle, little] = palm.map(({ x, y, z }) => new Vector3(-x, -y, -z));
+    const up = middle.sub(wrist);
+    const across = index.sub(little);
+    if (up.lengthSq() < 0.0001 || across.lengthSq() < 0.0001) return null;
+    up.normalize();
+    across.normalize();
+    const normal = new Vector3().crossVectors(across, up);
+    if (normal.lengthSq() < 0.06) return null;
+    normal.normalize();
+    across.crossVectors(up, normal);
+    return new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(across, up, normal));
 }
 
 export class Pinch {
@@ -52,7 +71,7 @@ function measurements(points, world, handedness, aspect) {
     if (spread < 0.018) return null;
     const tip = { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2 };
     return {
-        palm, tip: pointerToScreen(tip, true), points, handedness,
+        palm, tip: pointerToScreen(tip, true), points, handedness, world,
         ratio: distance(points[4], points[8], aspect) / spread,
         palmSize: apparentPalmSize(points, world, aspect),
     };
@@ -141,7 +160,9 @@ export class HandIdentity {
             track.missingSince = null;
             track.seen = time;
             const edge = track.pinch.update(track.ratio, time);
-            return { id: track.id, point: track.tip, edge, closed: track.pinch.state === "closed", landmarks: sample.points,
+            const closed = track.pinch.state === "closed";
+            return { id: track.id, point: track.tip, edge, closed, landmarks: sample.points,
+                orientation: closed ? palmOrientation(sample.world) : null,
                 palmSize: sample.palmSize === null ? null : track.palmSize };
         });
     }

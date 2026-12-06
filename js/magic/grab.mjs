@@ -29,7 +29,7 @@ export class GrabController {
         const point = this.scene.project(hand.point, depth);
         Object.assign(this.grab, {
             owners: [hand.id], depth, base: pose, offset: pose.position.clone().sub(point),
-            angle: 0, target: pose,
+            angle: 0, target: pose, wristRotation: pose.rotation, wristReference: this.wristPose(hand)?.invert(),
         });
         this.grab.seen.set(hand.id, time);
         this.calibrateDepth([hand], time);
@@ -62,6 +62,28 @@ export class GrabController {
         this.grab.initialPalms = hands.map(hand => hand.palmSize ?? null);
         this.grab.depthShift = 0;
         this.grab.lastInput = time;
+    }
+
+    wristPose(hand) {
+        return hand.orientation?.clone().premultiply(this.scene.camera.quaternion);
+    }
+
+    updateWrist(hand, dt) {
+        const grab = this.grab;
+        const current = grab.target.rotation;
+        const wrist = this.wristPose(hand);
+        if (!wrist) {
+            grab.wristReference = null;
+            return current;
+        }
+        if (!grab.wristReference) {
+            grab.wristReference = wrist.invert();
+            grab.wristRotation = current;
+            return current;
+        }
+        const wanted = wrist.multiply(grab.wristReference).multiply(grab.wristRotation).normalize();
+        if (wanted.angleTo(current) < INPUT.wristDeadZone) return current;
+        return current.clone().slerp(wanted, 1 - Math.exp(-dt / INPUT.wristSmoothingMs));
     }
 
     updateTarget(hands, time) {
@@ -101,7 +123,7 @@ export class GrabController {
             const wanted = twoHandScale(grab.base.scale, grab.distance, distance);
             scale = smooth(grab.target.scale, wanted, dt, INPUT.scaleSmoothingMs);
             rotation = new Quaternion().setFromAxisAngle(this.scene.normal, grab.angle).multiply(grab.base.rotation);
-        }
+        } else rotation = this.updateWrist(hands[0], dt);
         const target = { position: this.scene.bound(this.scene.project(screen, depth).add(grab.offset)), rotation, scale };
         grab.target = target;
         this.physics.setTarget(target);
