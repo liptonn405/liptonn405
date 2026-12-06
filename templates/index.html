@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#080d0c">
+    <title>Лиханов Даниил — портфолио</title>
+    <link rel="icon" href="data:,">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap">
+    <link rel="stylesheet" href="{{ url_for('main.asset', folder='css', filename='style.css') }}">
+    <script src="{{ url_for('main.asset', folder='js', filename='main.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='filesystem.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='nova-motion.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='nova-renderer.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='nova.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='nova-chat.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='account.js') }}" defer></script>
+    <script src="{{ url_for('main.asset', folder='js', filename='terminal.js') }}" defer></script>
+</head>
+<body>
+    {% set magic_url = url_for('main.magic') %}
+    {% set login_url = url_for('auth.login', next=magic_url) if magic_login else url_for('auth.login') %}
+    <header class="site-header">
+        <div class="scroll-progress" aria-hidden="true"></div>
+        <div class="shell header-layout">
+            <a class="brand" href="#home">lipton@portfolio:~$<span class="brand-cursor" aria-hidden="true"></span></a>
+            <nav class="site-nav" aria-label="Основная навигация">
+                <a href="#home" aria-current="location">/home</a>
+                <a href="#about">/about</a>
+                <a href="#hobbies">/hobbies</a>
+                <a href="#projects">/projects</a>
+                {% if g.user %}<a href="{{ magic_url }}">/magic</a>{% endif %}
+                <a id="github-profile" href="https://github.com/liptonn405" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+            </nav>
+            <div class="account" data-login-url="{{ login_url }}" data-status-url="{{ url_for('auth.me') }}">
+                {% if g.user %}
+                <details class="account-menu">
+                    <summary class="account-trigger">
+                        {% if g.user.avatar_url %}
+                        <img src="{{ g.user.avatar_url }}" width="22" height="22" alt="">
+                        {% endif %}
+                        <span class="account-name">{{ g.user.display_name }}</span>
+                        <span class="account-indicator" aria-hidden="true"></span>
+                        <span class="sr-only">Сессия активна. Меню аккаунта</span>
+                    </summary>
+                    <div class="account-popover">
+                        <p>{{ g.user.display_name }}</p>
+                        <p class="account-status">Яндекс ID · сессия активна</p>
+                        <form class="account-logout" method="post" action="{{ url_for('auth.logout') }}">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="button">Выйти</button>
+                        </form>
+                    </div>
+                </details>
+                {% else %}
+                <a class="account-trigger" href="{{ login_url }}" aria-label="Войти через Яндекс">
+                    Войти<span class="account-provider"> через Яндекс</span>
+                </a>
+                {% endif %}
+            </div>
+            <button type="button" class="icon-button search-toggle" aria-label="Быстрый переход" aria-keyshortcuts="Control+k Meta+k"
+                aria-haspopup="dialog" aria-controls="quick-nav" title="Быстрый переход (Ctrl+K)" hidden>
+                <span class="search-icon" aria-hidden="true"></span>
+            </button>
+        </div>
+    </header>
+
+    <div class="page-layout">
+    <aside class="widget-rail" id="widget-rail" aria-label="Навигация, NOVA и терминал">
+    <section class="side-nav" aria-labelledby="side-nav-title">
+        <header class="side-nav-header">
+            <span class="window-lights" aria-hidden="true"><i></i><i></i></span>
+            <h2 id="side-nav-title">Навигация</h2>
+            <div class="window-controls">
+                <button type="button" class="window-button side-nav-toggle" aria-label="Свернуть навигацию"
+                    aria-controls="side-nav-links" aria-expanded="true" hidden>
+                    <span class="window-minus" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="window-button side-nav-search" aria-label="Быстрый переход (Ctrl+K)"
+                    aria-haspopup="dialog" aria-controls="quick-nav" title="Быстрый переход (Ctrl+K)" hidden>
+                    <span class="window-square" aria-hidden="true"></span>
+                </button>
+            </div>
+        </header>
+        <nav class="side-nav-links" id="side-nav-links" aria-label="Разделы портфолио">
+            <a href="#home" aria-current="location">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z"/></svg>
+                <span class="side-nav-command">/home</span>
+                <span>Главная</span>
+            </a>
+            <a href="#about">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2z"/></svg>
+                <span class="side-nav-command">/about</span>
+                <span>Обо мне</span>
+            </a>
+            <a href="#hobbies">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="15" cy="4" r="2"/><path d="m12 8 3.5 4 4-1M8 11l4-3-2 7-5 5m5-5 5 2 2 4"/></svg>
+                <span class="side-nav-command">/hobbies</span>
+                <span>Увлечения</span>
+            </a>
+            <a href="#projects">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/></svg>
+                <span class="side-nav-command">/projects</span>
+                <span>Проекты</span>
+            </a>
+            {% if g.user %}
+            <a href="{{ magic_url }}">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h9l5 5v13H5zM14 3v5h5m-10 5h6m-6 4h6"/></svg>
+                <span class="side-nav-command">/magic</span>
+                <span>Magic</span>
+            </a>
+            {% endif %}
+            <a href="https://github.com/liptonn405" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38v-1.49c-2.23.48-2.7-1.07-2.7-1.07a2.1 2.1 0 0 0-.89-1.17c-.73-.5.06-.49.06-.49a1.7 1.7 0 0 1 1.23.83c.72 1.23 1.88.87 2.34.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.7 7.7 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.74-3.65 3.94.29.25.54.73.54 1.48v2.33c0 .21.14.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+                <span class="side-nav-command">/github</span>
+                <span>GitHub <span aria-hidden="true">↗</span></span>
+            </a>
+        </nav>
+    </section>
+
+        <section class="nova-companion" id="nova" data-state="idle" aria-labelledby="nova-title"{% if nova_welcome %} data-welcome-name="{{ nova_welcome }}"{% endif %}>
+            <div class="nova-screen">
+                <header class="nova-header">
+                    <span class="window-lights" aria-hidden="true"><i></i><i></i></span>
+                    <h2 id="nova-title">NOVA — companion</h2>
+                    <span class="nova-online" lang="en">ONLINE</span>
+                    <button type="button" class="window-button nova-about-button" aria-label="О проекте NOVA"
+                        aria-haspopup="dialog" aria-controls="nova-about" title="О проекте NOVA">i</button>
+                </header>
+                <div class="nova-stage">
+                    <button type="button" class="nova-face" aria-label="Поприветствовать NOVA">
+                        <canvas width="480" height="220" aria-hidden="true"></canvas>
+                    </button>
+                    <p class="nova-message" role="status"></p>
+                </div>
+            </div>
+            <div class="nova-chat-bubble" id="nova-chat-bubble" aria-hidden="true">
+                <div class="nova-chat-thought" aria-hidden="true">
+                    <span class="nova-chat-glyphs"></span>
+                    <span class="nova-chat-glyphs"></span>
+                    <span class="nova-chat-caption">NOVA думает…</span>
+                </div>
+                <div class="nova-chat-reply" role="region" aria-label="Ответ NOVA"></div>
+            </div>
+            <form class="nova-chat-form" action="{{ url_for('nova.chat') }}" method="post" hidden>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label class="sr-only" for="nova-chat-input">Сообщение для NOVA</label>
+                <input id="nova-chat-input" type="text" name="message" maxlength="500" required
+                    placeholder="Сообщение для NOVA…" autocomplete="off" enterkeyhint="send">
+                <button class="nova-chat-send" type="submit" aria-label="Отправить сообщение NOVA"
+                    aria-controls="nova-chat-bubble" disabled><span aria-hidden="true">↑</span></button>
+            </form>
+            <p class="sr-only nova-chat-status" role="status"></p>
+        </section>
+
+        <button type="button" class="button terminal-toggle rail-terminal-toggle" aria-expanded="false" aria-controls="terminal" hidden>
+            <span aria-hidden="true">&gt;_</span> Терминал
+        </button>
+    </aside>
+
+    <main class="shell">
+        {% if magic_login %}
+        <p class="account-notice" role="status">Чтобы открыть /magic, войди через Яндекс.</p>
+        {% endif %}
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="account-notice" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</p>
+        {% endfor %}
+        {% if auth_warning %}
+        <p class="account-notice" role="alert">{{ auth_warning }}</p>
+        {% endif %}
+        <section class="hero" id="home" aria-labelledby="name">
+            <figure class="profile-window">
+                <figcaption class="window-bar">
+                    <span class="window-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span>profile.png</span>
+                </figcaption>
+                <img src="{{ url_for('main.asset', folder='images', filename='photo.jpg') }}" alt="Моя фотография" width="955" height="2048" fetchpriority="high">
+            </figure>
+            <div class="hero-copy">
+                <p class="command" aria-hidden="true">$ whoami</p>
+                <div id="profile-summary">
+                    <h1 id="name">Лиханов Даниил<span class="name-cursor" aria-hidden="true">_</span></h1>
+                    <p>СПбГУ, факультет Математики и Механики, направление «Программная инженерия»</p>
+                    <p>Интересы: системное программирование, разработка игр.</p>
+                </div>
+                <div class="actions">
+                    <a class="button button-primary" href="#projects">Мои проекты <span aria-hidden="true">→</span></a>
+                    <a class="button" href="https://github.com/liptonn405" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+                </div>
+            </div>
+        </section>
+
+        <section class="content-section" id="about" aria-labelledby="about-title">
+            <header class="section-heading">
+                <p class="command" aria-hidden="true">$ cat about.md</p>
+                <h2 id="about-title">Обо мне</h2>
+            </header>
+            <div class="about-copy">
+                <p>Я учусь на матмехе СПбГУ по направлению «Программная инженерия».</p>
+                <p>Нравится программировать и создавать интересные проекты но их пока не много.</p>
+                <p>Как я к этому пришел? Я начинал с ремонта ноутбуков и постепенно заинтересовался внутренним устройством ПК.</p>
+                <p>Вот так я и начал увлекаться программированием.</p>
+            </div>
+        </section>
+
+        <section class="content-section" id="hobbies" aria-labelledby="hobbies-title">
+            <header class="section-heading">
+                <p class="command" aria-hidden="true">$ ls ~/hobbies</p>
+                <h2 id="hobbies-title">Мои увлечения</h2>
+            </header>
+            <p>В свободное время я занимаюсь брейкингом.</p>
+            <div class="gallery">
+                <a class="gallery-item" href="{{ url_for('main.asset', folder='images', filename='photo2.jpg') }}">
+                    <img src="{{ url_for('main.asset', folder='images', filename='photo2.jpg') }}" alt="Фриз на одной руке" width="3772" height="3744" loading="lazy" decoding="async">
+                </a>
+                <a class="gallery-item" href="{{ url_for('main.asset', folder='images', filename='photo3.jpg') }}">
+                    <img src="{{ url_for('main.asset', folder='images', filename='photo3.jpg') }}" alt="Брейкинг на улице вечером" width="1080" height="1079" loading="lazy" decoding="async">
+                </a>
+                <a class="gallery-item" href="{{ url_for('main.asset', folder='images', filename='gif.gif') }}">
+                    <img src="{{ url_for('main.asset', folder='images', filename='gif.gif') }}" alt="Анимация с тренировки по брейкингу" width="692" height="388" loading="lazy" decoding="async">
+                </a>
+            </div>
+        </section>
+
+        <section class="content-section" id="projects" aria-labelledby="projects-title">
+            <header class="section-heading">
+                <p class="command" aria-hidden="true">$ ls ~/projects</p>
+                <h2 id="projects-title">Мои проекты</h2>
+            </header>
+            <div class="project-grid">
+                <article class="project" id="project-ieee754">
+                    <h3>Библиотека обработки 32-битных чисел с плавающей точкой по стандарту IEEE 754</h3>
+                    <p class="project-language">Язык программирования — C.</p>
+                    <p class="project-access">Проект находится в приватном репозитории.</p>
+                </article>
+                <article class="project" id="project-huffman">
+                    <h3>Архиватор на базе алгоритма Хаффмана</h3>
+                    <p class="project-description">Консольная утилита для сжатия и распаковки файлов.</p>
+                    <p class="project-language">Язык программирования — C++.</p>
+                    <a class="button project-access" href="https://github.com/liptonn405/huffman-archive" target="_blank" rel="noopener noreferrer">
+                        Открыть на GitHub <span aria-hidden="true">↗</span>
+                    </a>
+                </article>
+                <article class="project" id="project-nova-windows">
+                    <h3>NOVA — ИИ-агент для Windows 11</h3>
+                    <p class="project-description">Настольный помощник с локальным ИИ и голосовыми функциями. Управляет приложениями, окнами и музыкой.</p>
+                    <p class="project-language">Язык программирования — Python.</p>
+                    <a class="button project-access" href="https://github.com/liptonn405/nova-windows" target="_blank" rel="noopener noreferrer">
+                        Открыть на GitHub <span aria-hidden="true">↗</span>
+                    </a>
+                </article>
+            </div>
+        </section>
+
+        <section class="content-section detail-section" id="current" aria-labelledby="current-title">
+            <header class="section-heading">
+                <h2 id="current-title">Чем занимаюсь на данный момент</h2>
+            </header>
+            <ul class="terminal-list">
+                <li>
+                    <span>Практикую C/C++</span>
+                    <img src="{{ url_for('main.asset', folder='images', filename='photo4.jpg') }}" alt="" width="597" height="335" loading="lazy" decoding="async">
+                </li>
+                <li>Изучаю основы компьютерных сетей и принципы их работы</li>
+                <li>Разрабатываю ИИ агента</li>
+            </ul>
+        </section>
+
+        <section class="content-section detail-section" id="plans" aria-labelledby="plans-title">
+            <header class="section-heading">
+                <h2 id="plans-title">В планах</h2>
+            </header>
+            <ul class="terminal-list">
+                <li>Изучить разработку игр (скорее всего как хобби)</li>
+            </ul>
+        </section>
+    </main>
+
+    <footer class="shell" id="contact">
+        <div class="content-section detail-section contact-section">
+            <header class="section-heading">
+                <h2>Контакты</h2>
+            </header>
+            <div class="contact-panel">
+                <div class="actions">
+                    <a class="button" href="https://github.com/liptonn405" target="_blank" rel="noopener noreferrer">GitHub</a>
+                    <a class="button" href="https://t.me/mlndxxplx" target="_blank" rel="noopener noreferrer">Telegram</a>
+                </div>
+                <p class="contact-email">Электронная почта: danilllihanov321@gmail.com</p>
+            </div>
+        </div>
+    </footer>
+    </div>
+
+    <div class="status-bar">
+        <p class="system-status" role="status" hidden><span class="status-dot" aria-hidden="true"></span><span class="status-text">SYSTEM ONLINE</span></p>
+        <div class="floating-actions">
+            <a class="icon-button back-to-top" href="#home" aria-label="Вернуться наверх" title="Вернуться наверх">↑</a>
+            <button type="button" class="icon-button widget-toggle" aria-expanded="false" aria-controls="widget-rail" hidden>NOVA</button>
+            <button type="button" class="icon-button terminal-toggle dock-terminal-toggle" aria-label="Терминал" aria-expanded="false"
+                aria-controls="terminal" title="Терминал" hidden>&gt;_</button>
+        </div>
+    </div>
+
+    <dialog class="terminal-window" id="terminal" aria-labelledby="terminal-title">
+        <header class="window-bar">
+            <span class="window-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <h2 id="terminal-title">visitor@portfolio:~</h2>
+            <div class="window-controls">
+                <button type="button" class="window-button terminal-minimize" aria-label="Свернуть терминал" title="Свернуть терминал">
+                    <span class="window-minus" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="window-button terminal-maximize" aria-label="Развернуть терминал" aria-pressed="false" title="Развернуть терминал">
+                    <span class="window-square" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="window-button terminal-close" aria-label="Закрыть терминал" title="Закрыть терминал">×</button>
+            </div>
+        </header>
+        <div class="terminal-screen">
+            <div class="terminal-output" role="log" aria-label="Вывод терминала"></div>
+            <form class="terminal-form">
+                <label for="terminal-input" class="terminal-prompt">visitor@portfolio:~$</label>
+                <div class="terminal-field">
+                    <input id="terminal-input" type="text" aria-label="Терминальная команда" placeholder=" " autocomplete="off"
+                        autocapitalize="off" spellcheck="false" maxlength="160" enterkeyhint="go">
+                    <span class="terminal-cursor" aria-hidden="true"></span>
+                </div>
+                <button type="submit" class="icon-button terminal-submit" aria-label="Выполнить команду">↵</button>
+            </form>
+        </div>
+        <button type="button" class="terminal-resize" aria-label="Изменить размер терминала"
+            title="Потяни за угол или используй клавиши со стрелками"></button>
+    </dialog>
+
+    <dialog class="quick-nav nova-about" id="nova-about" aria-labelledby="nova-about-title">
+        <header class="quick-nav-header">
+            <h2 id="nova-about-title">О проекте NOVA</h2>
+            <button type="button" class="icon-button quick-close nova-about-close" aria-label="Закрыть окно о NOVA">×</button>
+        </header>
+        <div class="nova-about-copy">
+            <p>NOVA — демонстрация моего проекта ИИ-агента.</p>
+            <p>На этой странице робот реагирует на движения курсора, меняет выражение глаз и отвечает на действия в терминале. Все реакции выполняются локально в браузере.</p>
+            <p>Введи <code>nova help</code>, чтобы увидеть команды.</p>
+        </div>
+    </dialog>
+
+    <dialog class="quick-nav" id="quick-nav" aria-labelledby="quick-nav-title">
+        <header class="quick-nav-header">
+            <h2 id="quick-nav-title">Быстрый переход</h2>
+            <button type="button" class="icon-button quick-close" aria-label="Закрыть меню">×</button>
+        </header>
+        <div class="quick-search">
+            <span class="search-icon" aria-hidden="true"></span>
+            <input id="nav-search" type="search" aria-label="Поиск раздела" aria-controls="nav-results" placeholder="Найти раздел"
+                autocomplete="off">
+            <kbd>Esc</kbd>
+        </div>
+        <ul class="quick-results" id="nav-results">
+            <li><a href="#home"><span>/home</span><span>Главная</span></a></li>
+            <li><a href="#about"><span>/about</span><span>Обо мне</span></a></li>
+            <li><a href="#hobbies"><span>/hobbies</span><span>Увлечения</span></a></li>
+            <li><a href="#projects"><span>/projects</span><span>Проекты</span></a></li>
+            <li><a href="#contact"><span>/contact</span><span>Контакты</span></a></li>
+            <li><a href="https://github.com/liptonn405" target="_blank" rel="noopener noreferrer"><span>GitHub ↗</span><span>Профиль</span></a></li>
+        </ul>
+        <p class="quick-empty" role="status" hidden>Раздел не найден.</p>
+    </dialog>
+
+    <dialog class="lightbox" id="gallery-viewer" aria-label="Фотогалерея">
+        <header class="lightbox-bar">
+            <p class="image-count" aria-live="polite"></p>
+            <button type="button" class="icon-button lightbox-close" aria-label="Закрыть фотографию">×</button>
+        </header>
+        <div class="lightbox-stage">
+            <button type="button" class="icon-button lightbox-previous" aria-label="Предыдущая фотография">←</button>
+            <figure>
+                <img class="lightbox-image" alt="">
+                <figcaption class="lightbox-caption"></figcaption>
+            </figure>
+            <button type="button" class="icon-button lightbox-next" aria-label="Следующая фотография">→</button>
+        </div>
+    </dialog>
+</body>
+</html>

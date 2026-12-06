@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0a100f">
+    <title>Telekinesis Lab — Лиханов Даниил</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('main.asset', folder='css', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('main.asset', folder='css', filename='magic.css') }}">
+    <script type="module" src="{{ url_for('main.asset', folder='js', filename='magic/lab.mjs') }}"></script>
+</head>
+<body class="lab-page">
+    <main class="lab">
+        <header class="lab-header">
+            <h1>Telekinesis <span>Lab</span></h1>
+            <dl class="lab-readouts">
+                <div><dt>Камера</dt><dd id="lab-camera" data-state="idle">Выключена</dd></div>
+                <div><dt>Руки</dt><dd id="lab-hands">0 / 2</dd></div>
+                <div><dt>Жест</dt><dd id="lab-gesture">—</dd></div>
+            </dl>
+            <a class="button lab-back" href="{{ url_for('main.index') }}">В портфолио</a>
+        </header>
+
+        <section class="lab-workspace" aria-label="Рабочая область лаборатории">
+            <div class="lab-toolbar">
+                <div class="lab-controls">
+                    <button class="button button-primary" id="lab-start" type="button" disabled>Запустить камеру</button>
+                    <button class="button" id="lab-stop" type="button" disabled>Остановить камеру</button>
+                    <button class="button" id="lab-reset" type="button" disabled>Сбросить сцену</button>
+                </div>
+                <label class="lab-preview-toggle"><input id="lab-preview-toggle" type="checkbox" checked> Превью камеры</label>
+            </div>
+            <div class="lab-stage" id="lab-stage" tabindex="0" aria-label="3D-сцена. Escape отменяет захват."
+                aria-describedby="lab-message lab-privacy">
+                <canvas class="lab-world" aria-label="Виртуальные предметы"></canvas>
+                <canvas class="lab-markers" aria-hidden="true"></canvas>
+                <figure class="lab-preview" hidden aria-label="Зеркальное превью камеры">
+                    <div class="lab-preview-media">
+                        <video class="lab-video" muted autoplay playsinline></video>
+                        <canvas class="lab-skeleton" aria-hidden="true"></canvas>
+                    </div>
+                    <figcaption>Камера · зеркально</figcaption>
+                </figure>
+            </div>
+            <p class="lab-message" id="lab-message" role="status">Загружаем 3D-сцену…</p>
+        </section>
+
+        <div class="lab-instructions">
+            <p id="lab-privacy">Камера нужна для управления руками. Кадры обрабатываются в браузере и нигде не сохраняются.</p>
+            <ul>
+                <li><strong>Захват</strong>Соедини большой и указательный пальцы.</li>
+                <li><strong>Бросок</strong>Проведи рукой в сторону и разожми пальцы.</li>
+                <li><strong>Две руки</strong>Захвати один предмет обеими руками. Разводи руки для масштаба, поворачивай для вращения.</li>
+            </ul>
+        </div>
+        <details class="lab-diagnostics" id="lab-diagnostics">
+            <summary>Диагностика</summary>
+            <dl>
+                <div><dt>Render FPS</dt><dd data-metric="render">—</dd></div>
+                <div><dt>Camera FPS</dt><dd data-metric="camera">—</dd></div>
+                <div><dt>Tracking FPS</dt><dd data-metric="tracking">—</dd></div>
+                <div><dt>Inference, мс</dt><dd data-metric="inference">—</dd></div>
+                <div><dt>Physics, мс</dt><dd data-metric="physics">—</dd></div>
+                <div><dt>Frame, мс</dt><dd data-metric="frame">—</dd></div>
+                <div><dt>Руки</dt><dd data-metric="hands">0</dd></div>
+                <div><dt>Delegate</dt><dd data-metric="delegate">—</dd></div>
+            </dl>
+        </details>
+        <noscript>Для лаборатории нужен JavaScript.</noscript>
+    </main>
+</body>
+</html>

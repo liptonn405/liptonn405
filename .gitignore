@@ -1,0 +1,34 @@
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+/API.txt
+
+# Данные Flask и локальные базы SQLite
+instance/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Виртуальные окружения и кэши Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Локальные настройки редактора и временные файлы
+.vscode/
+.idea/
+*.swp
+*.log
+*~
+.DS_Store
