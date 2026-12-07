@@ -79,9 +79,10 @@ export class MarkerInterpolation {
     visible = [];
 
     update(markers, time, camera = false) {
-        if (!camera || markers.some(marker => !this.slots.has(marker.id))) {
+        const present = new Set(markers.map(marker => marker.id));
+        if (!camera) {
             for (const id of this.slots.keys()) {
-                if (!markers.some(marker => marker.id === id)) {
+                if (!present.has(id)) {
                     this.slots.delete(id);
                     this.pending = true;
                 }
@@ -89,18 +90,53 @@ export class MarkerInterpolation {
         }
         for (const marker of markers) {
             let slot = this.slots.get(marker.id);
+            if (!slot && camera) slot = this.reuseSlot(marker, present, time);
             if (!slot) {
-                slot = { id: marker.id, lastFrame: time, point: { ...marker.point } };
+                slot = {
+                    id: marker.id, colorId: marker.id, lastFrame: time,
+                    point: { ...marker.point }, goal: marker.point, opacity: 1,
+                };
                 this.slots.set(marker.id, slot);
                 this.pending = true;
             }
-            slot.goal = marker.point;
+            if (!camera || this.acceptGoal(slot, marker.point, time)) slot.goal = marker.point;
             slot.camera = camera;
             slot.expires = camera ? time + INPUT.markerGraceMs : Infinity;
             if (slot.closed !== marker.closed || slot.holding !== marker.holding) this.pending = true;
             slot.closed = marker.closed;
             slot.holding = marker.holding;
         }
+    }
+
+    reuseSlot(marker, present, time) {
+        let nearest;
+        let distance = Infinity;
+        for (const [id, slot] of this.slots) {
+            if (present.has(id) || !slot.camera || time >= slot.expires) continue;
+            const gap = Math.hypot(marker.point.x - slot.point.x, marker.point.y - slot.point.y);
+            if (gap >= distance) continue;
+            nearest = slot;
+            distance = gap;
+        }
+        if (!nearest) return;
+        this.slots.delete(nearest.id);
+        nearest.id = marker.id;
+        nearest.candidate = null;
+        this.slots.set(marker.id, nearest);
+        this.pending = true;
+        return nearest;
+    }
+
+    acceptGoal(slot, point, time) {
+        const jump = Math.hypot(point.x - slot.goal.x, point.y - slot.goal.y);
+        const previous = slot.candidate;
+        if (jump > INPUT.markerJumpDistance && !(previous && time - previous.time < INPUT.markerGraceMs
+            && Math.hypot(point.x - previous.point.x, point.y - previous.point.y) < INPUT.markerJumpDistance)) {
+            slot.candidate = { point, time };
+            return false;
+        }
+        slot.candidate = null;
+        return true;
     }
 
     frame(time) {
@@ -115,17 +151,21 @@ export class MarkerInterpolation {
             }
             this.visible.push(slot);
             const { goal, point, camera, lastFrame } = slot;
-            const dt = Math.min(60, Math.max(0, time - lastFrame));
+            const dt = Math.min(34, Math.max(0, time - lastFrame));
             slot.lastFrame = Math.max(lastFrame, time);
             const dx = goal.x - point.x;
             const dy = goal.y - point.y;
             const settle = Math.abs(dx) + Math.abs(dy) < 0.00025;
-            const alpha = camera && !settle ? 1 - Math.exp(-dt / INPUT.markerSmoothingMs) : 1;
+            const alpha = camera && !settle
+                ? Math.min(1 - Math.exp(-dt / INPUT.markerSmoothingMs), INPUT.markerMaxSpeed * dt / (1000 * Math.hypot(dx, dy)))
+                : 1;
             const x = point.x + dx * alpha;
             const y = point.y + dy * alpha;
-            if (point.x !== x || point.y !== y) this.dirty = true;
+            const opacity = camera ? Math.min(1, (slot.expires - time) / INPUT.markerFadeMs) : 1;
+            if (point.x !== x || point.y !== y || slot.opacity !== opacity) this.dirty = true;
             point.x = x;
             point.y = y;
+            slot.opacity = opacity;
         }
         return this.visible;
     }

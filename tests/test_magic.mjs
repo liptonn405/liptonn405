@@ -88,17 +88,46 @@ test("camera markers survive dropped samples and mouse markers update immediatel
     cursor.update([], 65, true);
     const afterDrop = cursor.frame(100)[0].point.x;
     assert.ok(afterDrop > second && afterDrop < 0.6);
-    assert.equal(cursor.frame(190).length, 0);
+    assert.equal(cursor.frame(190)[0].opacity, 1);
+    assert.ok(cursor.frame(290)[0].opacity < 1);
+    assert.equal(cursor.frame(314).length, 0);
     assert.equal(cursor.dirty, true);
 
-    cursor.update([mark(1, 0.4)], 200, true);
-    cursor.update([mark(2, 0.7)], 230, true);
-    assert.deepEqual(cursor.frame(231).map(marker => marker.id), [2]);
-    cursor.update([mark("mouse", 0.4)], 250);
-    cursor.update([mark("mouse", 0.8)], 251);
-    assert.equal(cursor.frame(251)[0].point.x, 0.8);
-    cursor.update([], 252);
-    assert.equal(cursor.frame(252).length, 0);
+    cursor.update([mark("mouse", 0.4)], 400);
+    cursor.update([mark("mouse", 0.8)], 401);
+    assert.equal(cursor.frame(401)[0].point.x, 0.8);
+    cursor.update([], 402);
+    assert.equal(cursor.frame(402).length, 0);
+});
+
+test("camera marker does not flash or teleport when tracking changes its hand ID", () => {
+    const cursor = new MarkerInterpolation();
+    const mark = (id, x) => ({ id, point: { x, y: 0.5 } });
+    cursor.update([mark(1, 0.2)], 0, true);
+    cursor.frame(0);
+    cursor.update([], 90, true);
+    assert.equal(cursor.frame(170)[0].point.x, 0.2);
+    cursor.update([mark(2, 0.8)], 180, true);
+    assert.deepEqual(cursor.frame(185).map(marker => [marker.id, marker.colorId, marker.point.x]), [[2, 1, 0.2]]);
+    cursor.update([mark(2, 0.81)], 210, true);
+    const resumed = cursor.frame(217)[0].point.x;
+    assert.ok(resumed > 0.2 && resumed < 0.29);
+    const next = cursor.frame(233)[0].point.x;
+    assert.ok(next > resumed && next - resumed <= 0.042);
+});
+
+test("one spurious fingertip result cannot jump ahead of a stationary palm", () => {
+    const tracker = new HandIdentity();
+    const measure = (time, offset) => {
+        const points = landmarks(0.5, 0.5);
+        for (const index of [4, 8]) points[index].x += offset;
+        return tracker.update({ landmarks: [points] }, time, 4 / 3)[0].point;
+    };
+    const start = measure(0, 0);
+    assert.deepEqual(measure(33, 0.3), start);
+    assert.deepEqual(measure(66, 0), start);
+    measure(99, 0.15);
+    assert.ok(measure(132, 0.15).x < 0.4);
 });
 
 test("normalized landmarks drive a pinch only after a stable open hand", () => {

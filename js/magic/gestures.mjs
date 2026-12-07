@@ -154,10 +154,19 @@ export class HandIdentity {
                 this.tracks.push(track);
             }
             const dt = clamp(time - track.seen, 1, 200);
+            // A fingertip can briefly jump to another landmark while the palm stays put.
+            const tipJump = distance(track.tip, sample.tip, aspect) > INPUT.cursorJumpDistance
+                && distance(track.palm, sample.palm, aspect) < INPUT.cursorJumpDistance / 2;
+            const confirmed = track.tipCandidate && dt < 135 && track.missingSince == null
+                && distance(track.tipCandidate, sample.tip, aspect) < INPUT.cursorJumpDistance / 2;
+            if (tipJump && !confirmed) track.tipCandidate = sample.tip;
+            else {
+                track.tip = cursorPoint(track.tip, sample.tip, dt, aspect);
+                track.tipCandidate = null;
+            }
             track.dx = blend(track.dx, clamp((sample.palm.x - track.palm.x) / dt, -0.003, 0.003), 0.52);
             track.dy = blend(track.dy, clamp((sample.palm.y - track.palm.y) / dt, -0.003, 0.003), 0.52);
             track.palm = sample.palm;
-            track.tip = cursorPoint(track.tip, sample.tip, dt, aspect);
             track.ratio = blend(track.ratio, sample.ratio, 1 - Math.exp(-dt / 26));
             if (sample.palmSize !== null) {
                 track.palmSize = smooth(track.palmSize ?? sample.palmSize, sample.palmSize, dt, 40);

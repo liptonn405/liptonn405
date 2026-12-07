@@ -152,9 +152,10 @@ export class LabScene {
             const { x, y } = marker.point;
             const size = marker.holding ? 10 : 9;
             ink.save();
+            ink.globalAlpha = marker.opacity;
             ink.translate(x * this.width, y * this.height);
             ink.lineWidth = 2;
-            ink.strokeStyle = marker.id === "mouse" ? "#d2e7dd" : marker.id % 2 ? "#9ef4c5" : "#acdfff";
+            ink.strokeStyle = marker.id === "mouse" ? "#d2e7dd" : marker.colorId % 2 ? "#9ef4c5" : "#acdfff";
             ink.fillStyle = marker.holding ? ink.strokeStyle : "#162828";
             ink.beginPath();
             ink.arc(0, 0, marker.closed ? size - 2 : size, 0, 2 * Math.PI);
