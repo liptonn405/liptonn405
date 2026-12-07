@@ -258,21 +258,21 @@
             <header class="section-heading">
                 <h2 id="current-title">Чем занимаюсь на данный момент</h2>
             </header>
-            <ul class="terminal-list">
-                <li>
-                    <span>Практикую C/C++</span>
-                    <img src="{{ url_for('main.asset', folder='images', filename='photo4.jpg') }}" alt="" width="597" height="335" loading="lazy" decoding="async">
-                </li>
-                <li>Изучаю основы компьютерных сетей и принципы их работы</li>
-                <li>Разрабатываю ИИ агента</li>
-            </ul>
+            <div class="terminal-list-panel current-activities">
+                <ul class="terminal-list">
+                    <li>Практикую C/C++</li>
+                    <li>Изучаю основы компьютерных сетей и принципы их работы</li>
+                    <li>Разрабатываю ИИ агента</li>
+                </ul>
+                <img src="{{ url_for('main.asset', folder='images', filename='photo4.jpg') }}" alt="" width="597" height="335" loading="lazy" decoding="async">
+            </div>
         </section>
 
         <section class="content-section detail-section" id="plans" aria-labelledby="plans-title">
             <header class="section-heading">
                 <h2 id="plans-title">В планах</h2>
             </header>
-            <ul class="terminal-list">
+            <ul class="terminal-list terminal-list-panel">
                 <li>Изучить разработку игр (скорее всего как хобби)</li>
             </ul>
         </section>

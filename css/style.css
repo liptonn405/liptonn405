@@ -1004,7 +1004,7 @@ img {
     margin-top: auto;
 }
 
-.terminal-list,
+.terminal-list-panel,
 .contact-panel {
     border: 1px solid var(--border);
     border-radius: 0.55rem;
@@ -1015,22 +1015,31 @@ img {
 .terminal-list {
     display: grid;
     gap: 0.7rem;
-    padding: clamp(0.95rem, 1.6vw, 1.4rem) clamp(1.05rem, 1.8vw, 1.6rem) clamp(0.95rem, 1.6vw, 1.4rem) clamp(1.9rem, 2.8vw, 2.55rem);
+    padding: 0;
     margin: 0;
+}
+
+.terminal-list-panel {
+    padding: clamp(0.95rem, 1.6vw, 1.4rem) clamp(1.05rem, 1.8vw, 1.6rem) clamp(0.95rem, 1.6vw, 1.4rem) clamp(1.9rem, 2.8vw, 2.55rem);
 }
 
 .terminal-list li::marker {
     color: var(--accent);
 }
 
-.terminal-list img {
-    display: inline-block;
+.current-activities {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.7rem 1rem;
+}
+
+.current-activities img {
+    display: block;
     width: 5.625rem;
     height: auto;
-    margin-left: 0.4rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    vertical-align: middle;
 }
 
 .contact-panel {
@@ -1751,6 +1760,10 @@ body:has(.lightbox[open]) {
 }
 
 @media (max-width: 30rem) {
+    .current-activities {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
     .profile-window .window-bar {
         grid-template-columns: minmax(0, 1fr);
         justify-items: center;
