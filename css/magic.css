@@ -253,3 +253,270 @@
     .lab-back { margin-inline-start: auto; }
     .lab-instructions ul { grid-template-columns: 1fr; gap: 0.55rem; }
 }
+
+.lab-page {
+    --lab-bg: #090f16;
+    --lab-panel: #111c26;
+    --lab-line: #2b404d;
+    --lab-mint: #8bd8eb;
+    --accent: #8bd8eb;
+    --accent-surface: #203442;
+    --lab-copy: #d2dce0;
+}
+.lab [hidden] {
+    display: none !important;
+}
+.lab-path,
+.scene-caption small {
+    font: 0.72rem/1.5 monospace;
+    letter-spacing: 0.11em;
+    color: #93acba;
+}
+.lab-path {
+    margin: 0 0 0.4rem;
+}
+.lab-header h1 {
+    text-transform: none;
+    letter-spacing: -0.055em;
+}
+.lab-header {
+    margin-bottom: 1.2rem;
+}
+.lab .lab-stage {
+    height: clamp(25rem, 64svh, 48rem);
+    background: #101c27;
+}
+.lab .lab-world {
+    outline: 0;
+}
+.scene-caption {
+    position: absolute;
+    top: 1.1rem;
+    left: 1.25rem;
+    pointer-events: none;
+    display: grid;
+    gap: 0.2rem;
+    border-left: 2px solid #78c7de;
+    padding-left: 0.8rem;
+    color: #e3eff4;
+}
+.scene-caption span {
+    font-size: clamp(0.95rem, 1.3vw, 1.25rem);
+    font-weight: 600;
+}
+.lab-utilities,
+.settings-grid {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
+    padding: 0.8rem 0;
+}
+.lab :is(select, button:not(.button)) {
+    font: inherit;
+    font-size: 0.81rem;
+    border: 1px solid #385264;
+    border-radius: 0.37rem;
+    background: #15232d;
+    color: #d9e7ed;
+    padding: 0.46rem 0.7rem;
+    cursor: pointer;
+}
+.lab :is(button, select):focus-visible,
+.lab input:focus-visible {
+    outline: 2px solid #90def1;
+    outline-offset: 2px;
+}
+.lab button:hover:not(:disabled) {
+    border-color: #85cada;
+}
+.lab input {
+    accent-color: #77ccdf;
+}
+.lab #tools[aria-expanded="true"] {
+    border-color: #85cada;
+}
+.lab-toolbar select {
+    min-height: 2.5rem;
+}
+.lab .lab-instructions,
+#settings {
+    padding: 0.85rem 1rem;
+    background: #101922;
+    border: 1px solid var(--lab-line);
+    border-radius: 0.5rem;
+}
+.lab-instructions p {
+    margin: 0.35rem 0;
+    color: #bdcbd3;
+}
+#lab-privacy {
+    margin: 0.8rem 0;
+    color: #94a9b5;
+    font-size: 0.78rem;
+}
+.settings-grid label,
+#tool-hud label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.79rem;
+}
+.settings-grid input[type="range"],
+#tool-hud input[type="range"] {
+    width: 6.5rem;
+}
+#tool-hud,
+#tool-menu {
+    position: absolute;
+    z-index: 3;
+    background: rgba(12, 25, 36, 0.96);
+    border: 1px solid #436377;
+    box-shadow: 0 0.6rem 2rem #080c1580;
+    color: #dce7ed;
+}
+#tool-hud {
+    bottom: 0.8rem;
+    left: 0.8rem;
+    width: min(23rem, calc(100% - 1.6rem));
+    border-radius: 0.45rem;
+    padding: 0.7rem 0.85rem;
+    cursor: default;
+}
+#tool-hud p {
+    font-size: 0.77rem;
+    line-height: 1.45;
+    margin: 0.3rem 0;
+    color: #adc0cd;
+}
+#tool-hud [data-panel] {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+}
+#tool-hud button {
+    padding: 0.28rem 0.52rem;
+}
+.heat-key {
+    display: block;
+    border-bottom: 0.22rem solid;
+    border-image: linear-gradient(90deg, #459cfc, #66dfa9, #ffac54, #ed443c) 1;
+}
+#tool-menu {
+    width: 240px;
+    height: 220px;
+    border-radius: 48%;
+    background: radial-gradient(ellipse, #0e202bd9 32%, #17303eee 75%, #153347db);
+    cursor: default;
+}
+#tool-menu button {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    transform: translate(-50%, -50%);
+    padding: 0.34rem 0.42rem;
+    font-size: 0.72rem;
+    border-radius: 0.36rem;
+}
+#tool-menu button:nth-child(1) {
+    --x: 50%;
+    --y: 10%;
+}
+#tool-menu button:nth-child(2) {
+    --x: 77%;
+    --y: 24%;
+}
+#tool-menu button:nth-child(3) {
+    --x: 84%;
+    --y: 50%;
+}
+#tool-menu button:nth-child(4) {
+    --x: 77%;
+    --y: 76%;
+}
+#tool-menu button:nth-child(5) {
+    --x: 50%;
+    --y: 89%;
+}
+#tool-menu button:nth-child(6) {
+    --x: 23%;
+    --y: 76%;
+}
+#tool-menu button:nth-child(7) {
+    --x: 16%;
+    --y: 50%;
+}
+#tool-menu button:nth-child(8) {
+    --x: 23%;
+    --y: 24%;
+}
+#tool-menu .menu-center {
+    --x: 50%;
+    --y: 50%;
+    border: 0;
+    background: transparent;
+    color: #9bb4c4;
+}
+#tool-menu .aimed {
+    outline: 2px solid #9de7ef;
+    background: #274353;
+}
+#part-label {
+    position: absolute;
+    pointer-events: none;
+    color: #d4edf5;
+    font: 0.73rem/1.3 monospace;
+    background: #0e202ce6;
+    border-left: 2px solid #6cc4df;
+    padding: 0.25rem 0.4rem;
+}
+.lab .lab-preview {
+    border-color: #3e5869;
+}
+.lab-message {
+    border-left: 2px solid #65acc6;
+}
+@media (max-width: 40rem) {
+    .lab .lab-stage {
+        height: 65svh;
+    }
+    .scene-caption {
+        left: 0.6rem;
+        top: 0.6rem;
+    }
+    .lab-preview {
+        width: 5.5rem;
+    }
+    .lab-toolbar {
+        gap: 0.4rem;
+    }
+    .lab-header .lab-back {
+        font-size: 0.72rem;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .lab * {
+        scroll-behavior: auto;
+        transition: none;
+    }
+}
+.lab .button {
+    border-color: #3e5b6b;
+    color: #dce7ed;
+}
+.lab button.button-primary {
+    border-color: #8ad6e8;
+    background: #8ad6e8;
+    color: #0b1c25;
+}
+.lab button.button-primary:hover:not(:disabled) {
+    background: #a1e2ef;
+}
+.lab .button:disabled {
+    color: #738794;
+    border-color: #273d4c;
+}
+#tool-menu .aimed {
+    background: linear-gradient(to right, #365464 var(--dwell, 0%), #1c3442 var(--dwell, 0%));
+}

@@ -10,6 +10,7 @@ export class Diagnostics {
     }
 
     clear() {
+        this.frameSamples=[];this.inferenceSamples=[];
         this.frames = 0;
         this.cameraFrames = 0;
         this.cameraAvailable = false;
@@ -45,6 +46,7 @@ export class Diagnostics {
     }
 
     tracking(ms, hands, latency) {
+        this.inferenceSamples.push(ms);
         this.tracked++;
         this.inferenceMs += ms;
         this.trackingLatencyMs += Math.max(0, latency);
@@ -53,6 +55,7 @@ export class Diagnostics {
 
     frame(time, elapsed, physicsMs, active) {
         if (elapsed > 0) {
+            this.frameSamples.push(elapsed);
             this.frames++;
             this.frameMs += elapsed;
             this.physicsMs += physicsMs;
@@ -61,6 +64,8 @@ export class Diagnostics {
         if (seconds < 1) return;
         const fps = count => (count / seconds).toFixed(1);
         const avg = (total, count) => count ? (total / count).toFixed(1) : "—";
+        const percentile=samples=>samples.length ? samples.sort((a,b)=>a-b)[Math.ceil(samples.length*.95)-1].toFixed(1) : "—";
+        this.write("frame95",percentile(this.frameSamples));this.write("inference95",percentile(this.inferenceSamples));
         this.write("render", fps(this.frames));
         this.write("camera", active && this.cameraAvailable ? fps(this.cameraFrames) : "—");
         this.write("tracking", active ? fps(this.tracked) : "—");
@@ -113,6 +118,8 @@ export class MarkerInterpolation {
             slot.camera = camera;
             slot.expires = camera ? time + INPUT.markerStallMs : Infinity;
             if (slot.closed !== marker.closed || slot.holding !== marker.holding) this.pending = true;
+            if(slot.progress!==marker.progress)this.pending=true;
+            slot.progress=marker.progress;
             slot.closed = marker.closed;
             slot.holding = marker.holding;
         }
@@ -124,7 +131,7 @@ export class MarkerInterpolation {
         for (const [id, slot] of this.slots) {
             if (present.has(id) || !slot.camera || time >= slot.expires) continue;
             const gap = Math.hypot(marker.point.x - slot.point.x, marker.point.y - slot.point.y);
-            if (gap >= distance) continue;
+            if (gap >= distance || gap>INPUT.markerJumpDistance) continue;
             nearest = slot;
             distance = gap;
         }

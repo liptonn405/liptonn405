@@ -11,9 +11,9 @@
     <script type="module" src="{{ url_for('main.asset', folder='js', filename='magic/lab.mjs') }}"></script>
 </head>
 <body class="lab-page">
-    <main class="lab">
+    <main class="lab" data-profile="{{ g.user.id }}">
         <header class="lab-header">
-            <h1>Telekinesis <span>Lab</span></h1>
+            <div><p class="lab-path">/magic</p><h1>Telekinesis <span>Lab</span></h1></div>
             <dl class="lab-readouts">
                 <div><dt>Камера</dt><dd id="lab-camera" data-state="idle">Выключена</dd></div>
                 <div><dt>Руки</dt><dd id="lab-hands">0 / 2</dd></div>
@@ -25,8 +25,11 @@
         <section class="lab-workspace" aria-label="Рабочая область лаборатории">
             <div class="lab-toolbar">
                 <div class="lab-controls">
-                    <button class="button button-primary" id="lab-start" type="button" disabled>Запустить камеру</button>
+                    <select id="lab-mode" aria-label="Режим лаборатории"><option value="engineering">Инженерный стенд</option><option value="physics">Телекинез</option></select>
+                    <button class="button button-primary" id="lab-start" type="button" disabled>Включить камеру</button>
                     <button class="button" id="lab-stop" type="button" disabled>Остановить камеру</button>
+                    <button class="button" id="tools" aria-expanded="false" aria-controls="tool-menu">Инструменты</button>
+                    <button class="button" id="lab-retry" type="button" hidden>Перезапустить лабораторию</button>
                     <button class="button" id="lab-reset" type="button" disabled>Сбросить сцену</button>
                 </div>
                 <label class="lab-preview-toggle"><input id="lab-preview-toggle" type="checkbox" checked> Превью камеры</label>
@@ -35,6 +38,27 @@
                 aria-describedby="lab-message lab-privacy">
                 <canvas class="lab-world" aria-label="Виртуальные предметы"></canvas>
                 <canvas class="lab-markers" aria-hidden="true"></canvas>
+                <div class="scene-caption"><span id="scene-title">Системная плата</span><small id="scene-mode">Схематическая модель</small></div>
+                <span id="part-label" hidden></span>
+                <div id="tool-menu" aria-label="Инструменты стенда" hidden>
+                    <button data-tool="inspect">Осмотр</button><button data-tool="explode">Разборка</button>
+                    <button data-tool="assemble">Сборка</button><button data-tool="thermal">Тепло</button>
+                    <button data-tool="signals">Сигналы</button><button data-tool="xray">Рентген</button>
+                    <button data-tool="measure">Линейка</button><button data-tool="repair">Ремонт</button>
+                    <button data-tool="move" class="menu-center">Назад</button>
+                </div>
+                <aside id="tool-hud" hidden>
+                    <strong id="tool-title"></strong><p id="tool-info"></p>
+                    <div data-panel="explode"><label>Раскрытие <input id="spread" type="range" min="0" max="100" value="100"></label></div>
+                    <div data-panel="assemble"><button id="assemble-steps">Собрать по шагам</button><button id="assemble-all">Собрать устройство</button></div>
+                    <div data-panel="thermal"><label>Условная нагрузка <input id="load" type="range" min="0" max="100" value="45"></label>
+                        <label><input id="cooling" type="checkbox" checked> Охлаждение</label><small class="heat-key">24° · симуляция · 90°</small></div>
+                    <div data-panel="signals"><select id="signal-route" aria-label="Маршрут сигнала"><option value="all">Все линии</option><option value="ram">CPU ↔ RAM</option><option value="gpu">CPU ↔ GPU</option><option value="ssd">CPU ↔ SSD</option></select><button id="pulse">Пауза</button></div>
+                    <div data-panel="xray"><label>Слой платы <select id="pcb-layer"><option value="all">Оба слоя</option><option value="0">Сигнальный</option><option value="1">Питание</option></select></label></div>
+                    <div data-panel="repair"><button id="seat-fan" hidden>Опустить в гнездо</button><button id="repair-action">Проверить модель</button><button id="repair-reset">Сброс сценария</button></div>
+                    <div data-panel="inspect"><button id="turn-screw" hidden>Повернуть отвёртку</button><button id="inspect-inside">Внутренняя структура</button></div>
+                    <button id="tool-back">Назад</button>
+                </aside>
                 <figure class="lab-preview" hidden aria-label="Зеркальное превью камеры">
                     <div class="lab-preview-media">
                         <video class="lab-video" muted autoplay playsinline></video>
@@ -46,15 +70,27 @@
             <p class="lab-message" id="lab-message" role="status">Загружаем 3D-сцену…</p>
         </section>
 
-        <div class="lab-instructions">
-            <p id="lab-privacy">Камера нужна для управления руками. Кадры обрабатываются в браузере и нигде не сохраняются.</p>
-            <ul>
-                <li><strong>Захват</strong>Соедини большой и указательный пальцы.</li>
-                <li><strong>Вращение одной рукой</strong>Поверни кисть, удерживая пальцы сомкнутыми. Чтобы переместить предмет, двигай рукой.</li>
-                <li><strong>Бросок</strong>Проведи рукой в сторону и разожми пальцы.</li>
-                <li><strong>Две руки</strong>Захвати один предмет обеими руками. Разводи руки для масштаба, поворачивай для вращения.</li>
-            </ul>
+        <div class="lab-utilities">
+            <button id="undo">Отменить действие</button><button id="view-reset">Исходный ракурс</button>
+            <button id="help">Управление</button>
         </div>
+        <div class="lab-instructions" id="tutorial" hidden>
+            <strong>Первый захват</strong><p>Включи камеру → покажи ладонь → наведи маркер на модуль → сведи большой и указательный пальцы → перемести и отпусти.</p>
+            <p>Поворот кисти вращает деталь. Захват пустого места вращает стенд. Удержание открытой ладони вызывает инструменты. В режиме «Телекинез» быстрое отпускание бросает предмет.</p>
+            <p>Калибровка доступна в настройках. Можно сразу начать с обычными параметрами.</p>
+            <p>Мышь: перетащи деталь или фон. Колесо приближает сцену. При захвате колесо меняет глубину. На инженерном стенде удерживай Shift при перетаскивании для вращения детали. Esc — назад.</p>
+            <button id="dismiss-help">Понятно</button>
+        </div>
+        <details id="settings" class="lab-diagnostics"><summary>Настройки управления</summary>
+            <div class="settings-grid">
+                <label>Чувствительность <input data-pref="sensitivity" type="range" min="0.7" max="1.6" step=".05"></label>
+                <label>Стабильность <input data-pref="stability" type="range" min=".65" max="1.6" step=".05"></label>
+                <label>Ведущая рука <select data-pref="hand"><option value="auto">Авто</option><option value="left">Левая</option><option value="right">Правая</option></select></label>
+                <label><input type="checkbox" data-pref="adapt"> Адаптация</label><label><input type="checkbox" data-pref="smart"> Умная камера</label>
+                <label><input type="checkbox" data-pref="skeleton"> Скелет</label><label><input type="checkbox" data-pref="effects"> Эффекты</label>
+                <button id="calibrate">Калибровка</button><button id="forget">Сброс адаптации</button>
+            </div></details>
+        <p id="lab-privacy">Кадры камеры обрабатываются на устройстве. Профиль управления хранится в этом браузере.</p>
         <details class="lab-diagnostics" id="lab-diagnostics">
             <summary>Диагностика</summary>
             <dl>
@@ -66,6 +102,12 @@
                 <div><dt>Physics, мс</dt><dd data-metric="physics">—</dd></div>
                 <div><dt>Frame, мс</dt><dd data-metric="frame">—</dd></div>
                 <div><dt>Руки</dt><dd data-metric="hands">0</dd></div>
+                <div><dt>Frame p95, мс</dt><dd data-metric="frame95">—</dd></div>
+                <div><dt>Inference p95, мс</dt><dd data-metric="inference95">—</dd></div>
+                <div><dt>Последний кадр, мс</dt><dd data-metric="age">—</dd></div>
+                <div><dt>Поза</dt><dd data-metric="quality">—</dd></div>
+                <div><dt>Профиль</dt><dd data-metric="profile">—</dd></div>
+                <div><dt>Графика</dt><dd data-metric="graphics">—</dd></div>
                 <div><dt>Delegate</dt><dd data-metric="delegate">—</dd></div>
             </dl>
         </details>

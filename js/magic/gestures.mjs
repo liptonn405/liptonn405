@@ -1,21 +1,23 @@
 import { Matrix4, Quaternion, Vector3 } from "./vendor/three/build/three.module.min.js";
 import { apparentPalmSize, smooth } from "./depth.mjs";
-import { INPUT } from "./settings.mjs";
+import { PoseFilter, fingerPose } from "./pose.mjs";
+import { INPUT, INTENT } from "./settings.mjs";
 
-export const TRACKING_GRACE = 210;
-export const TRACKING_STALL = 500;
+export const TRACKING_GRACE = INTENT.lossMs;
+export const TRACKING_STALL = INTENT.stallMs;
 
 const PALM_LANDMARKS = [0, 5, 9, 13, 17];
 const distance = (a, b, aspect = 1) => Math.hypot((a.x - b.x) * aspect, a.y - b.y);
 const blend = (from, to, alpha) => from + (to - from) * alpha;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
-function cursorPoint(previous, sample, elapsed, aspect) {
+function cursorPoint(previous, sample, elapsed, aspect, stability=1) {
     const gap = distance(previous, sample, aspect);
-    if (gap <= INPUT.cursorDeadZone) return previous;
+    const deadZone=INPUT.cursorDeadZone*stability;
+    if (gap <= deadZone) return previous;
     const speed = gap * 1000 / elapsed;
     const tau = blend(INPUT.nearSmoothingMs, INPUT.fastSmoothingMs, Math.min(1, speed / 1.2));
-    const alpha = (1 - Math.exp(-elapsed / tau)) * (1 - INPUT.cursorDeadZone / gap);
+    const alpha = (1 - Math.exp(-elapsed / (tau*stability))) * (1 - deadZone / gap);
     return { x: blend(previous.x, sample.x, alpha), y: blend(previous.y, sample.y, alpha) };
 }
 
@@ -49,9 +51,9 @@ export class Pinch {
     state = "unarmed";
     pending = null;
 
-    update(ratio, time) {
-        const next = this.state === "open" && ratio < 0.26 ? "closed"
-            : this.state !== "open" && ratio > 0.40 ? "open" : null;
+    update(ratio, time, close = INTENT.defaultPinch) {
+        const next = this.state === "open" && ratio < close ? "closed"
+            : this.state !== "open" && ratio > close + INTENT.pinchHysteresis ? "open" : null;
         if (!next) {
             this.pending = null;
             return null;
@@ -60,7 +62,7 @@ export class Pinch {
             this.pending = { next, time };
             return null;
         }
-        if (time - this.pending.time < 60) return null;
+        if (time - this.pending.time < INTENT.pinchConfirmMs) return null;
         const previous = this.state;
         this.state = next;
         this.pending = null;
@@ -71,6 +73,7 @@ export class Pinch {
 
 function measurements(points, world, handedness, aspect) {
     if (points.length !== 21 || points.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
+    if(world?.length!==21 || world.some(p=>![p.x,p.y,p.z].every(Number.isFinite)))world=null;
     const palm = { x: 0, y: 0 };
     for (const index of PALM_LANDMARKS) {
         palm.x += points[index].x / PALM_LANDMARKS.length;
@@ -78,10 +81,13 @@ function measurements(points, world, handedness, aspect) {
     }
     const spread = (distance(points[0], points[9], aspect) + distance(points[5], points[17], aspect)) / 2;
     if (spread < 0.018) return null;
-    const tip = { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2 };
+    const pose=fingerPose(world);
+    const ratio=distance(points[4],points[8],aspect)/spread;
+    const weight=pose==="point" ? .5+clamp((ratio-.4)/.55,0,1)*.5 : .5;
+    const tip={x:blend(points[4].x,points[8].x,weight),y:blend(points[4].y,points[8].y,weight)};
     return {
-        palm, tip: pointerToScreen(tip, true), points, handedness, world,
-        ratio: distance(points[4], points[8], aspect) / spread,
+        spread, palm, tip: pointerToScreen(tip, true), points, handedness, world,
+        pose,ratio,
         palmSize: apparentPalmSize(points, world, aspect),
     };
 }
@@ -95,7 +101,8 @@ function associationCost(sample, track, time, aspect) {
     const movement = distance(sample.palm, prediction, aspect);
     if (movement > 0.35) return Infinity;
     const differentHand = sample.handedness && track.handedness && sample.handedness !== track.handedness;
-    return movement + (differentHand ? 0.13 : 0);
+    const sizeCost = track.spread ? Math.min(0.09, Math.abs(Math.log(sample.spread / track.spread)) * 0.06) : 0;
+    return movement + sizeCost + (differentHand ? 0.13 : 0);
 }
 
 function associate(samples, tracks, time, aspect) {
@@ -147,7 +154,7 @@ export class HandIdentity {
             let track = assignments[index];
             if (!track) {
                 track = {
-                    id: ++this.lastId, pinch: new Pinch(), seen: time,
+                    filter: new PoseFilter(), id: ++this.lastId, pinch: new Pinch(), seen: time,
                     tip: sample.tip, palm: sample.palm, ratio: sample.ratio,
                     dx: 0, dy: 0, handedness: sample.handedness,
                 };
@@ -161,7 +168,7 @@ export class HandIdentity {
                 && distance(track.tipCandidate, sample.tip, aspect) < INPUT.cursorJumpDistance / 2;
             if (tipJump && !confirmed) track.tipCandidate = sample.tip;
             else {
-                track.tip = cursorPoint(track.tip, sample.tip, dt, aspect);
+                track.tip = cursorPoint(track.tip, sample.tip, dt, aspect,this.profile?.stability);
                 track.tipCandidate = null;
             }
             track.dx = blend(track.dx, clamp((sample.palm.x - track.palm.x) / dt, -0.003, 0.003), 0.52);
@@ -171,14 +178,38 @@ export class HandIdentity {
             if (sample.palmSize !== null) {
                 track.palmSize = smooth(track.palmSize ?? sample.palmSize, sample.palmSize, dt, 40);
             }
-            track.handedness ??= sample.handedness;
+            track.spread = sample.spread;
+            if (sample.handedness === track.sideCandidate) track.sideVotes++;
+            else { track.sideVotes = 1; track.sideCandidate = sample.handedness; }
+            if (sample.handedness && (!track.handedness || track.sideVotes >= 5)) track.handedness = sample.handedness;
+            const returning = track.missingSince != null;
+            if (returning) track.pinch.pending = null;
             track.missingSince = null;
             track.seen = time;
-            const edge = track.pinch.update(track.ratio, time);
+            const landmarks = track.filter.update(sample.points, dt, sample.spread, aspect, this.profile?.stability);
+            const recovered = track.filter.recovered;
+            const palmArea=Math.abs((sample.points[5].x-sample.points[17].x)*(sample.points[9].y-sample.points[0].y)
+                -(sample.points[5].y-sample.points[17].y)*(sample.points[9].x-sample.points[0].x))*aspect;
+            const foreshortened=palmArea/(sample.spread*sample.spread)<.15;
+            const reliable = !track.tipCandidate && !returning && ![4,8].some(i => recovered.has(i));
+            const oriented = palmOrientation(sample.world);
+            const pose = sample.pose;
+            const palmWorld = sample.world;
+            let ratio = track.ratio;
+            if (palmWorld && oriented) {
+                const gap = (a,b) => Math.hypot(...["x","y","z"].map(k => palmWorld[a][k] - palmWorld[b][k]));
+                const tips = gap(4,8);
+                const span = (gap(0,9) + gap(5,17)) / 2;
+                if (span > 0.015 && tips > 0.0001) ratio = tips / span;
+            }
+            let edge = null;
+            if (reliable && !foreshortened) edge = track.pinch.update(ratio, time, this.profile?.pinch);
+            else track.pinch.pending = null;
             const closed = track.pinch.state === "closed";
-            return { id: track.id, point: track.tip, edge, closed, landmarks: sample.points,
-                orientation: closed ? palmOrientation(sample.world) : null,
-                palmSize: sample.palmSize === null ? null : track.palmSize };
+            return { id: track.id, point: track.tip, edge, closed, pending:track.pinch.pending ? clamp((time-track.pinch.pending.time)/60,0,1) : 0, landmarks, recovered, unseen:track.filter.unseen, reliable, pose:foreshortened || recovered.size ? "neutral" : pose, ratio,
+                side: track.handedness === "Left" ? "right" : track.handedness === "Right" ? "left" : null,
+                orientation: closed && reliable ? track.filter.rotation(oriented, dt) : null,
+                palmSize: sample.palmSize === null || foreshortened ? null : track.palmSize };
         });
     }
 }

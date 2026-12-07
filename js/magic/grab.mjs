@@ -23,6 +23,8 @@ export class GrabController {
     begin(item, hand, time) {
         this.physics.grab(item);
         this.grab = { item, owners: [hand.id], seen: new Map([[hand.id, time]]) };
+        this.grab.gain=this.tuning?.rotation;
+        this.grab.depthGain=this.tuning?.depth;
         this.bindOne(hand, time);
     }
 
@@ -87,7 +89,7 @@ export class GrabController {
         const axis = rotationVector(wrist.clone().multiply(grab.wristReference), this.wristAxis);
         const angle = axis.length();
         const wanted = angle > 1e-6
-            ? new Quaternion().setFromAxisAngle(axis.divideScalar(angle), angle * INPUT.wristRotationGain)
+            ? new Quaternion().setFromAxisAngle(axis.divideScalar(angle), angle * INPUT.wristRotationGain * (grab.gain ?? 1))
                 .multiply(grab.wristRotation).normalize()
             : grab.wristRotation;
         // Move the reference before the shortest quaternion arc wraps at 180 degrees.
@@ -113,7 +115,7 @@ export class GrabController {
         }
         // Uncertain palm orientation holds depth; spreading the hands only changes scale.
         if (valid === hands.length) {
-            const wanted = shift / valid;
+            const wanted = shift / valid * (grab.depthGain ?? 1);
             const tau = INPUT.depthSmoothingMs / (1 + Math.min(1, Math.abs(wanted - grab.depthShift)));
             grab.depthShift = smooth(grab.depthShift, wanted, dt, tau);
         }
@@ -137,7 +139,11 @@ export class GrabController {
             scale = smooth(grab.target.scale, wanted, dt, INPUT.scaleSmoothingMs);
             rotation = new Quaternion().setFromAxisAngle(this.scene.normal, grab.angle).multiply(grab.base.rotation);
         } else rotation = this.updateWrist(hands[0], dt);
-        const target = { position: this.scene.bound(this.scene.project(screen, depth).add(grab.offset)), rotation, scale };
+        let offset=grab.offset;
+        if(this.scene.localContact){
+            offset=offset.clone().applyQuaternion(grab.base.rotation.clone().invert()).multiplyScalar(scale/grab.base.scale).applyQuaternion(rotation);
+        }
+        const target = { position: this.scene.bound(this.scene.project(screen, depth).add(offset)), rotation, scale };
         grab.target = target;
         this.physics.setTarget(target);
     }
@@ -170,7 +176,7 @@ export class GrabController {
         this.hover = null;
         const visible = new Map(hands.map(hand => [hand.id, hand]));
         this.markers = hands.map(hand => ({
-            point: hand.point, id: hand.id, closed: hand.closed, holding: this.grab?.owners.includes(hand.id),
+            point: hand.point, id: hand.id, progress:hand.pending ?? 0, closed: hand.closed, holding: this.grab?.owners.includes(hand.id),
         }));
         if (this.grab) {
             const grab = this.grab;

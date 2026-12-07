@@ -21,12 +21,13 @@ export class LabScene {
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.15;
         this.world = new THREE.Scene();
-        this.world.background = new THREE.Color(0x10191a);
-        this.world.fog = new THREE.FogExp2(0x10191a, 0.038);
+        this.world.background = new THREE.Color(0x101c27);
+        this.world.fog = new THREE.FogExp2(0x101c27, 0.038);
         this.camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
         this.camera.position.set(0, 6.6, 13);
         const focus = new THREE.Vector3(0, 1.35, 0);
         this.viewDistance = this.camera.position.distanceTo(focus);
+        this.focus = focus;
         this.camera.lookAt(focus);
         this.camera.updateMatrixWorld();
         this.normal = new THREE.Vector3(0, 0, 1).applyQuaternion(this.camera.quaternion);
@@ -37,6 +38,7 @@ export class LabScene {
         this.renderPosition = new THREE.Vector3();
         this.renderRotation = new THREE.Quaternion();
         this.currentRotation = new THREE.Quaternion();
+        this.localContact=true;
         this.items = items;
         this.meshes = items.map(item => {
             const material = new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.33, metalness: 0.19 });
@@ -49,11 +51,11 @@ export class LabScene {
         });
 
         const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90),
-            new THREE.MeshStandardMaterial({ color: 0x182726, roughness: 0.92 }));
+            new THREE.MeshStandardMaterial({ color: 0x162431, roughness: 0.92 }));
         floor.rotation.x = -Math.PI / 2;
         floor.receiveShadow = true;
         this.world.add(floor);
-        const grid = new THREE.GridHelper(34, 34, 0x416860, 0x38544e);
+        const grid = new THREE.GridHelper(34, 34, 0x476879, 0x344956);
         grid.position.y = 0.004;
         grid.material.transparent = true;
         grid.material.opacity = 0.47;
@@ -62,7 +64,7 @@ export class LabScene {
             new THREE.BufferGeometry().setFromPoints([
                 [-LIMITS.x, -LIMITS.z], [LIMITS.x, -LIMITS.z], [LIMITS.x, LIMITS.z], [-LIMITS.x, LIMITS.z],
             ].map(([x, z]) => new THREE.Vector3(x, 0.012, z))),
-            new THREE.LineBasicMaterial({ color: 0x5ca78d, transparent: true, opacity: 0.8 }),
+            new THREE.LineBasicMaterial({ color: 0x48768d, transparent: true, opacity: 0.8 }),
         );
         this.world.add(border);
 
@@ -106,6 +108,74 @@ export class LabScene {
         this.resize();
     }
 
+    frameView(target, distance, direction = this.normal) {
+        this.stopOrbit();
+        this.viewGoal = { focus:target.clone(), position:target.clone().addScaledVector(direction,distance) };
+    }
+
+    resetView(engineering) {
+        const focus = new THREE.Vector3(0, engineering ? 1.1 : 1.35, 0);
+        const direction = engineering ? new THREE.Vector3(2.4,8.8,9) : new THREE.Vector3(0,5.25,13);
+        this.frameView(focus, engineering ? Math.max(11.9, 12.2 / Math.min(1,this.camera.aspect)) : this.viewDistance, direction.normalize());
+    }
+
+    fitBounds(bounds, margin=1.22) {
+        const focus=bounds.getCenter(new THREE.Vector3());
+        const halfY=Math.tan(this.camera.fov*Math.PI/360);
+        let distance=2;
+        for(const x of [bounds.min.x,bounds.max.x]) for(const y of [bounds.min.y,bounds.max.y]) for(const z of [bounds.min.z,bounds.max.z]){
+            const corner=new THREE.Vector3(x,y,z).sub(focus);
+            const projected=Math.max(Math.abs(corner.dot(this.up)),Math.abs(corner.dot(this.right))/this.camera.aspect);
+            distance=Math.max(distance,corner.dot(this.normal)+projected*margin/halfY);
+        }
+        this.frameView(focus, distance);
+    }
+
+    queueOrbit(dx,dy) {
+        this.viewGoal=null;
+        this.orbitX=(this.orbitX || 0)+dx;
+        this.orbitY=(this.orbitY || 0)+dy;
+    }
+
+    stopOrbit() {this.orbitX=this.orbitY=0;}
+
+    orbit(dx,dy) {
+        this.viewGoal = null;
+        const spherical = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.focus));
+        spherical.theta -= dx*4.2;
+        spherical.phi = THREE.MathUtils.clamp(spherical.phi - dy*3.1,.16,1.49);
+        this.camera.position.setFromSpherical(spherical).add(this.focus);
+        this.align();
+    }
+
+    align() {
+        this.camera.lookAt(this.focus);
+        this.camera.updateMatrixWorld();
+        this.normal.set(0,0,1).applyQuaternion(this.camera.quaternion);
+        this.right.set(1,0,0).applyQuaternion(this.camera.quaternion);
+        this.up.set(0,1,0).applyQuaternion(this.camera.quaternion);
+        this.resized = true;
+    }
+
+    stepView(dt) {
+        if(Math.abs(this.orbitX || 0)+Math.abs(this.orbitY || 0)>.0001){
+            const alpha=1-Math.exp(-dt/38);
+            this.orbit(this.orbitX*alpha,this.orbitY*alpha);
+            this.orbitX*=1-alpha;this.orbitY*=1-alpha;
+        }
+        if (!this.viewGoal) return;
+        const goal = this.viewGoal;
+        const alpha = 1 - Math.exp(-dt / 145);
+        this.camera.position.lerp(goal.position,alpha);
+        this.focus.lerp(goal.focus,alpha);
+        if (this.camera.position.distanceToSquared(goal.position) + this.focus.distanceToSquared(goal.focus) < 1e-6) {
+            this.camera.position.copy(goal.position);
+            this.focus.copy(goal.focus);
+            this.viewGoal = null;
+        }
+        this.align();
+    }
+
     supportsTrackingGPU() {
         const gl = this.renderer.getContext();
         const info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -119,7 +189,7 @@ export class LabScene {
 
     project(point, depth) {
         this.ray.setFromCamera(toNdc(point), this.camera);
-        this.plane.set(this.normal, -depth);
+        this.plane.set(this.normal, -Math.min(depth,this.depth(this.camera.position)-this.camera.near*2));
         return this.ray.ray.intersectPlane(this.plane, new THREE.Vector3());
     }
 
@@ -169,13 +239,26 @@ export class LabScene {
             ink.arc(0, 0, marker.closed ? size - 2 : size, 0, 2 * Math.PI);
             ink.fill();
             ink.stroke();
+            if(marker.progress>0){
+                ink.strokeStyle="#f1c47c";ink.beginPath();
+                ink.arc(0,0,size+5,-Math.PI/2,2*Math.PI*marker.progress-Math.PI/2);ink.stroke();
+            }
+            if(this.effects && marker.holding){
+                marker.trail??=[];
+                const last=marker.trail.at(-1);
+                if(!last || Math.hypot(x-last.x,y-last.y)>.002)marker.trail.push({x,y});
+                if(marker.trail.length>8)marker.trail.shift();
+                ink.globalAlpha*=.35;ink.beginPath();ink.moveTo(0,0);
+                for(let i=marker.trail.length-1;i>=0;i--)ink.lineTo((marker.trail[i].x-x)*this.width,(marker.trail[i].y-y)*this.height);
+                ink.stroke();
+            }else marker.trail=null;
             ink.restore();
         }
     }
 
     render(alpha, active, hover, markers, markersChanged, time) {
         let moved = this.resized;
-        for (let index = 0; index < this.items.length; index++) {
+        for (let index = 0; this.meshes[0].visible && index < this.items.length; index++) {
             const item = this.items[index];
             const mesh = this.meshes[index];
             const position = this.renderPosition.copy(item.previousPosition).lerp(item.body.translation(), alpha);
@@ -201,7 +284,7 @@ export class LabScene {
         if (moved) this.shadowDirty = true;
         const shadowInterval = this.trackingQuality ? 64 : 32;
         const refreshShadow = this.shadowDirty && (this.resized || time - (this.lastShadow ?? -Infinity) >= shadowInterval);
-        if (moved || selectionChanged || refreshShadow) {
+        if (moved || selectionChanged || refreshShadow || this.contentDirty) {
             this.renderer.shadowMap.needsUpdate = refreshShadow;
             this.renderer.render(this.world, this.camera);
             if (refreshShadow) {
@@ -213,11 +296,13 @@ export class LabScene {
             this.paintMarkers(markers);
         }
         this.resized = false;
+        this.contentDirty=false;
     }
 
     dispose() {
         this.world.traverse(node => {
             node.geometry?.dispose();
+            node.material?.map?.dispose();
             node.material?.dispose();
             node.shadow?.dispose();
         });

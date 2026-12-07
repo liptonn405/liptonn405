@@ -1,5 +1,5 @@
 import { makeHandModel } from "./hand-model.mjs";
-import { TRACKER } from "./settings.mjs";
+import { TRACKER, INTENT } from "./settings.mjs";
 
 const ERRORS = {
     NotAllowedError: "Доступ к камере отклонён. Укажи разрешение для сайта в браузере или используй мышь.",
@@ -186,6 +186,7 @@ export class CameraTracking {
 
     publish(result, frame, inferenceMs) {
         this.lastResult = performance.now();
+        if(this.lastResult-frame.timestamp>INTENT.stallMs)return;
         this.diagnostics.tracking(inferenceMs, result.landmarks.length, this.lastResult - frame.capturedAt);
         this.onFrame(result, frame.timestamp);
     }

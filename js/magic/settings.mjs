@@ -15,6 +15,7 @@ export const INPUT = {
     depthDeadZone: 0.035,
     depthSmoothingMs: 76,
     maxDepthOffset: 3.3,
+    maxWristRadiansPerMs: 0.016,
     wristSmoothingMs: 52,
     wristRotationGain: 2.2,
     wristRebindAngle: Math.PI / 2.5,
@@ -35,4 +36,12 @@ export const MOTION = {
 export const TRACKER = {
     maxFrameSide: 384,
     minFrameMs: 20,
+};
+
+export const INTENT = {
+    poseHoldMs: 120, lossMs: 420, stallMs: 500,
+    openPalmMs: 850, palmTravel: .045, afterReleaseMs: 1200,
+    menuDwellMs: 140, orbitTravel: .012, orbitDelayMs: 45,
+    pinchConfirmMs: 60, defaultPinch: .26, pinchHysteresis: .14,
+    precisionSpeed: .54, precisionGain: .65,
 };

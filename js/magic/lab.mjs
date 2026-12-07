@@ -1,8 +1,9 @@
 import { Diagnostics, MarkerInterpolation } from "./diagnostics.mjs";
-import { GrabController } from "./grab.mjs";
+import { Workspace } from "./workspace.mjs";
 import { HandIdentity, pointerToScreen, TRACKING_STALL } from "./gestures.mjs";
 import { createPhysics } from "./physics.mjs";
 import { LabScene } from "./scene.mjs";
+import { INTENT } from "./settings.mjs";
 import { CameraTracking } from "./tracking.mjs";
 
 const stage = document.querySelector("#lab-stage");
@@ -26,7 +27,7 @@ const cameraStates = {
     idle: "Выключена", permission: "Доступ", loading: "Загрузка модели", active: "Активна", error: "Ошибка",
 };
 const gestures = {
-    idle: "—", hover: "Наведение", grab_one: "Захват", grab_two: "Две руки", release: "Отпущен", tracking_lost: "Потеря руки",
+    orbit:"Вращение сцены", layout:"Раскрытие", menu:"Выбор инструмента", idle: "—", hover: "Наведение", grab_one: "Захват", grab_two: "Две руки", release: "Отпущен", tracking_lost: "Потеря руки",
 };
 
 function showSkeleton(hands) {
@@ -44,28 +45,42 @@ function showSkeleton(hands) {
     ink.lineWidth = 2;
     for (const hand of hands) {
         const color = hand.id % 2 ? "#9ef4c5" : "#acdfff";
+        ink.globalAlpha = hand.opacity ?? 1;
+        ink.setLineDash(hand.estimated || hand.recovered?.size ? [3,2] : []);
         ink.strokeStyle = color;
         ink.fillStyle = color;
         ink.beginPath();
         for (const bone of connections) {
-            const first = hand.landmarks[bone[0]];
-            ink.moveTo(first.x * width, first.y * height);
-            for (let index = 1; index < bone.length; index++) {
-                const point = hand.landmarks[bone[index]];
-                ink.lineTo(point.x * width, point.y * height);
+            let connected=false;
+            for(const index of bone){
+                if(hand.unseen?.has(index)){connected=false;continue;}
+                const point=hand.landmarks[index];
+                if(connected)ink.lineTo(point.x*width,point.y*height);
+                else ink.moveTo(point.x*width,point.y*height);
+                connected=true;
             }
         }
         ink.stroke();
         ink.beginPath();
-        for (const point of hand.landmarks) {
+        for (const [index,point] of hand.landmarks.entries()) {
+            if(hand.unseen?.has(index))continue;
             const x = point.x * width;
             const y = point.y * height;
             ink.moveTo(x + 2, y);
             ink.arc(x, y, 2, 0, Math.PI * 2);
         }
         ink.fill();
+        if (hand.closed) {
+            const a=hand.landmarks[4], b=hand.landmarks[8];
+            ink.beginPath(); ink.arc((a.x+b.x)*width/2,(a.y+b.y)*height/2,4,0,Math.PI*2); ink.stroke();
+        }
     }
+    ink.globalAlpha=1;
+    ink.setLineDash([]);
 }
+
+const retry=document.getElementById("lab-retry");
+retry.addEventListener("click",()=>location.reload());
 
 async function mount() {
     let physics;
@@ -77,7 +92,9 @@ async function mount() {
         physics = await createPhysics();
         scene = new LabScene(stage, physics.items);
     } catch (error) {
+        scene?.dispose();
         physics?.dispose();
+        retry.hidden=false;
         cameraLabel.textContent = "Недоступна";
         cameraLabel.dataset.state = "error";
         message.textContent = error.name === "WebGLUnavailable"
@@ -87,12 +104,13 @@ async function mount() {
     }
 
     const lifetime = new AbortController();
-    const on = (target, type, listener) => target.addEventListener(type, listener, { signal: lifetime.signal });
+    const on = (target, type, listener) => target.addEventListener(type, listener, { signal: lifetime.signal, passive:false });
     const identity = new HandIdentity();
-    const grab = new GrabController(scene, physics);
+
     const diagnostics = new Diagnostics(document.querySelector("#lab-diagnostics"));
     const interpolation = new MarkerInterpolation();
     let frameId;
+    let contextLost=false;
     let frameTime;
     let lastTracking;
     let mouseId = null;
@@ -102,11 +120,14 @@ async function mount() {
     let trackingHands = 0;
     let waitingForTracking = false;
     let displayedGrab = null;
-    let skeletonMissingSince = null;
+    const recentPoses=new Map();
+    let transientUntil=0, statsAt=0, lastMeasured=0, quality="—", graphicsClock=0, slow=0, fast=0;
+    const workspace=new Workspace(scene,physics,on,text=>{transientUntil=performance.now()+3600;setMessage(text);});
+
 
     function applyHands(hands, time, fromCamera = false) {
-        grab.update(hands, time);
-        interpolation.update(grab.markers, time, fromCamera);
+        workspace.input(hands,time,fromCamera);
+        interpolation.update(workspace.control.markers,time,fromCamera);
     }
 
     function showHandCount(count) {
@@ -124,12 +145,12 @@ async function mount() {
 
     function cancelInput() {
         mouseId = null;
-        grab.cancel();
+        workspace.cancel();
         interpolation.update([], performance.now());
         identity.clear();
         lastTracking = null;
         waitingForTracking = false;
-        skeletonMissingSince = null;
+        recentPoses.clear();
         gestureLabel.textContent = "—";
         showHandCount(0);
         showSkeleton([]);
@@ -144,6 +165,11 @@ async function mount() {
 
     function setCamera(state, text) {
         activeState = state;
+        if(state==="active")lastMeasured=performance.now();
+        if((state==="idle" || state==="error") && workspace.profile.samples){
+            workspace.profile.samples=null;
+            document.getElementById("calibrate").textContent="Калибровка";
+        }
         cameraLabel.dataset.state = state;
         cameraLabel.textContent = cameraStates[state];
         start.disabled = state !== "idle" && state !== "error";
@@ -159,19 +185,23 @@ async function mount() {
     const camera = new CameraTracking(video, setCamera, (result, time) => {
         lastTracking = performance.now();
         waitingForTracking = false;
+        if(!workspace.control.grab)identity.profile=workspace.profile.tuning();
         const hands = identity.update(result, time, video.videoWidth / video.videoHeight);
         showHandCount(hands.length);
         applyHands(hands, lastTracking, true);
-        if (previewToggle.checked) {
-            if (hands.length) {
-                showSkeleton(hands);
-                skeletonMissingSince = null;
-            } else skeletonMissingSince ??= lastTracking;
+        for(const hand of hands) {
+            const previous=recentPoses.get(hand.id);
+            const interval=previous ? lastTracking-previous.time : 0;
+            recentPoses.set(hand.id,{hand,time:lastTracking,previous:interval>0 && interval<120 ? previous.hand.landmarks : null,
+                interval,display:hand.landmarks.map(point=>({...point}))});
         }
+        quality=hands.some(h=>!h.reliable || h.recovered.size) ? "Частично восстановлена" : hands.length ? "Измерена" : "Нет измерения";
+        if(hands.length)lastMeasured=lastTracking;
+        const grab=workspace.control;
         const detail = grab.hint || (grab.state === "tracking_lost" ? "Рука скрылась. Удерживаем последнюю безопасную позу."
             : grab.state === "grab_one" ? "Поверни кисть для вращения или двигай рукой для перемещения."
-            : hands.length ? "Наведи маркер на предмет и соедини пальцы." : "Руки не найдены. Покажи ладонь перед камерой.");
-        setMessage(detail);
+            : hands.length ? "Наведи маркер на предмет и соедини пальцы." : lastTracking-lastMeasured>3500 ? "Рук пока не видно. Проверь освещение или продолжи мышью после выключения камеры." : "Покажи ладонь перед камерой.");
+        if(lastTracking>transientUntil && !workspace.profile.samples) setMessage(detail);
     }, diagnostics, scene.supportsTrackingGPU());
 
     function mouseHand(event, closed, edge = null) {
@@ -181,10 +211,13 @@ async function mount() {
     }
 
     on(stage, "pointerdown", event => {
-        if (camera.enabled || event.button !== 0 || mouseId !== null) return;
+        if (event.target.closest("aside,button,input,select,#tool-menu") || camera.enabled || event.button !== 0 || mouseId !== null) return;
         stage.focus({ preventScroll: true });
-        applyHands([mouseHand(event, true, "pinch")], performance.now());
-        if (!grab.grab) return;
+        const hand=mouseHand(event,true,"pinch");
+        if(workspace.menu){workspace.closeMenu();return;}
+        if(event.shiftKey && workspace.engineering) workspace.mouseRotate(hand);
+        else applyHands([hand], performance.now());
+        if (!workspace.control.grab && !workspace.orbit && !workspace.mouseTurn) return;
         event.preventDefault();
         mouseId = event.pointerId;
     });
@@ -196,16 +229,19 @@ async function mount() {
             cancelInput();
             return;
         }
+        if(workspace.mouseTurn) {workspace.mouseRotate(mouseHand(event,true));return;}
+        if(mouseId===null && event.target.closest?.("aside,button,input,select,#tool-menu"))return;
         applyHands([mouseHand(event, mouseId !== null)], performance.now());
     });
     on(window, "pointerup", event => {
         if (event.pointerId !== mouseId) return;
         mouseId = null;
+        if(workspace.mouseTurn){workspace.mouseTurn=null;workspace.bench.release();return;}
         applyHands([mouseHand(event, false, "release")], performance.now());
     });
     on(stage, "pointerleave", () => {
         if (!camera.enabled && mouseId === null) {
-            grab.cancel();
+            workspace.control.cancel();
             interpolation.update([], performance.now());
         }
     });
@@ -213,22 +249,22 @@ async function mount() {
         if (event.pointerId === mouseId) cancelInput();
     });
     on(window, "blur", () => {
-        if (mouseId !== null) cancelInput();
-    });
-    on(stage, "keydown", event => {
-        if (event.key === "Escape") cancelInput();
+        cancelInput();
     });
     on(start, "click", () => camera.start());
     on(stop, "click", () => camera.stop());
     on(reset, "click", () => {
         cancelInput();
-        physics.reset();
+        if(workspace.engineering){
+            workspace.choose("move");workspace.bench.record();workspace.bench.repair=null;workspace.bench.assemblyStep=null;workspace.bench.powered=false;workspace.bench.layout(0);
+        } else physics.reset();
+        scene.resetView(workspace.engineering);
         setMessage("Сцена сброшена. " + (activeState === "active" ? "Покажи открытую ладонь перед камерой." : defaultMessage));
     });
     on(previewToggle, "change", () => {
         if (!previewToggle.checked) {
             showSkeleton([]);
-            skeletonMissingSince = null;
+            recentPoses.clear();
         }
         updatePreview();
     });
@@ -240,6 +276,7 @@ async function mount() {
     observer.observe(stage);
 
     function draw(time) {
+        const grab=workspace.control;
         const trackingAge = lastTracking == null ? 0 : time - lastTracking;
         if (trackingAge > TRACKING_STALL) {
             cancelInput();
@@ -248,15 +285,27 @@ async function mount() {
             waitingForTracking = true;
             grab.pauseTracking();
             showHandCount(0);
-            skeletonMissingSince ??= lastTracking + 300;
         }
-        if (skeletonMissingSince !== null && time - skeletonMissingSince >= 160) {
-            showSkeleton([]);
-            skeletonMissingSince = null;
-        }
+        if(activeState==="active" && previewToggle.checked && workspace.profile.value.skeleton){
+            const poses=[];
+            for(const [id,entry] of recentPoses){
+                const age=time-entry.time;
+                if(age>INTENT.lossMs){recentPoses.delete(id);continue;}
+                const held=age>INTENT.poseHoldMs || entry.time!==lastTracking;
+                // Project at most a fraction of one measured interval, then hold.
+                const ahead=!held && entry.previous ? Math.min(.35,Math.max(0,age)/entry.interval) : 0;
+                for(let i=0;i<21;i++){
+                    const current=entry.hand.landmarks[i],old=entry.previous?.[i] ?? current;
+                    entry.display[i].x=current.x+Math.max(-.008,Math.min(.008,(current.x-old.x)*ahead));
+                    entry.display[i].y=current.y+Math.max(-.008,Math.min(.008,(current.y-old.y)*ahead));
+                }
+                poses.push({...entry.hand,landmarks:entry.display,estimated:held,opacity:held ? Math.min(.72,(INTENT.lossMs-age)/260) : 1});
+            }
+            showSkeleton(poses);
+        } else if(recentPoses.size) showSkeleton([]);
         const elapsed = frameTime == null ? 0 : time - frameTime;
         const physicsStart = performance.now();
-        const alpha = physics.step(elapsed / 1000, time);
+        const alpha = workspace.engineering ? 1 : physics.step(elapsed / 1000, time);
         const physicsMs = performance.now() - physicsStart;
         frameTime = time;
         const grabState = grab.grab ? grab.state : null;
@@ -267,13 +316,39 @@ async function mount() {
         }
         const label = gestures[grab.state];
         if (gestureLabel.textContent !== label) gestureLabel.textContent = label;
+        workspace.render(time,elapsed);
         const markers = interpolation.frame(time);
+        if(time-statsAt>400){
+            const p=workspace.profile;
+            const leading=({left:"левая",right:"правая"})[p.leading] ?? "авто";
+            diagnostics.write("profile",(p.value.adapt ? "Адаптивный" : "Ручной")+" · "+leading);
+            diagnostics.write("quality",activeState==="active" ? (time-lastMeasured>420 ? "Нет руки" : quality) : "—");
+            diagnostics.write("age",lastTracking===null ? "—" : String(Math.round(trackingAge)));
+            diagnostics.write("graphics",scene.renderer.getPixelRatio().toFixed(2)+"×");
+            statsAt=time;
+        }
+        if(elapsed>0){
+            slow=elapsed>30 ? slow+elapsed : Math.max(0,slow-elapsed);
+            fast=elapsed<20 ? fast+elapsed : 0;
+            if(time-graphicsClock>2500 && (slow>1800 || fast>7500)){
+                const dpr=scene.renderer.getPixelRatio(),cap=Math.min(devicePixelRatio || 1,scene.trackingQuality ? 1 : 1.5);
+                const next=slow>1800 ? Math.max(.65,dpr-.2) : Math.min(cap,dpr+.12);
+                if(next!==dpr){scene.renderer.setPixelRatio(next);scene.resize();}
+                slow=fast=0;graphicsClock=time;
+            }
+        }
         scene.render(alpha, grab.grab?.item, grab.hover, markers, interpolation.dirty, time);
         diagnostics.frame(time, elapsed, physicsMs, activeState === "active");
         frameId = requestAnimationFrame(draw);
     }
 
+    on(stage.querySelector(".lab-world"),"webglcontextlost",event=>{
+        event.preventDefault();contextLost=true;camera.stop();cancelAnimationFrame(frameId);
+        start.disabled=stop.disabled=reset.disabled=true;retry.hidden=false;
+        setMessage("Графический контекст потерян. Обнови страницу для повторного запуска.");
+    });
     on(document, "visibilitychange", () => {
+        if(contextLost)return;
         if (document.hidden) {
             cancelAnimationFrame(frameId);
             frameTime = null;

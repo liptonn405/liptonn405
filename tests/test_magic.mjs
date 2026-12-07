@@ -57,7 +57,7 @@ test("hand identities survive reversed detection order and crossing positions", 
     const delayed = update(345, [["Left", 0.52], ["Right", 0.48]]);
     assert.deepEqual(delayed.map(hand => hand.id), [left.id, right.id]);
     update(378, []);
-    assert.notEqual(update(650, [["Left", 0.52]])[0].id, left.id);
+    assert.notEqual(update(850, [["Left", 0.52]])[0].id, left.id);
 });
 
 test("camera pointer rejects stationary jitter and responds on the first moving sample", () => {
@@ -108,11 +108,12 @@ test("camera marker does not flash or teleport when tracking changes its hand ID
     cursor.frame(0);
     cursor.update([], 90, true);
     assert.equal(cursor.frame(170)[0].point.x, 0.2);
-    cursor.update([mark(2, 0.8)], 180, true);
-    assert.deepEqual(cursor.frame(185).map(marker => [marker.id, marker.colorId, marker.point.x]), [[2, 1, 0.2]]);
-    cursor.update([mark(2, 0.81)], 210, true);
+    cursor.update([mark(2, 0.29)], 180, true);
+    assert.deepEqual(cursor.frame(185).map(marker => [marker.id, marker.colorId]), [[2, 1]]);
+    assert.ok(cursor.visible[0].point.x<.24);
+    cursor.update([mark(2, 0.30)], 210, true);
     const resumed = cursor.frame(217)[0].point.x;
-    assert.ok(resumed > 0.2 && resumed < 0.29);
+    assert.ok(resumed > 0.2 && resumed < 0.30);
     const next = cursor.frame(233)[0].point.x;
     assert.ok(next > resumed && next - resumed <= 0.042);
 });
@@ -321,10 +322,10 @@ test("occlusion freezes the target and releases without throwing after the grace
     control.update([], 90);
     assert.equal(control.state, "tracking_lost");
     assert.equal(physics.current, before);
-    control.update([], 270);
+    control.update([], 490);
     assert.equal(control.grab, null);
     assert.deepEqual(physics.released, { velocity: undefined, angular: undefined });
-    control.update([hand(2, 0.25, 0.45)], 280);
+    control.update([hand(2, 0.25, 0.45)], 500);
     assert.equal(control.grab, null);
 });
 
@@ -512,4 +513,256 @@ test("release carries all five directions, and a falling body rebounds from the 
     } finally {
         physics.dispose();
     }
+});
+
+test("remote new detections keep their own cursor after a disappearance", () => {
+    const interpolation = new MarkerInterpolation();
+    interpolation.update([{ id: 1, point: { x: 0.14, y: 0.4 } }], 10, true);
+    interpolation.update([], 90, true);
+    interpolation.update([{ id: 2, point: { x: 0.84, y: 0.51 } }], 140, true);
+    const second = interpolation.frame(145).find((marker) => marker.id === 2);
+    assert.equal(second.colorId, 2);
+    assert.equal(second.point.x, 0.84);
+});
+
+test("hand orientation follows a continuous half-turn and rejects an isolated flipped basis", async () => {
+    const { PoseFilter } = await import("../js/magic/pose.mjs");
+    const filter = new PoseFilter(),
+        axis = new Vector3(0, 1, 0);
+    for (let i = 0; i <= 30; i++) {
+        const expected = new Quaternion().setFromAxisAngle(axis, (i * Math.PI) / 30);
+        const actual = filter.rotation(expected, 33);
+        assert.ok(actual.angleTo(expected) < 0.05);
+    }
+    assert.equal(filter.rotation(new Quaternion(), 33), null);
+    const restored = filter.rotation(new Quaternion().setFromAxisAngle(axis, Math.PI), 33);
+    assert.ok(restored.angleTo(new Quaternion().setFromAxisAngle(axis, Math.PI)) < 0.05);
+});
+
+test("edge-on projection cannot start a pinch and missing measurements cancel pending edges", () => {
+    const tracker = new HandIdentity();
+    const update = (time, ratio, edgeOn = false) => {
+        const points = landmarks(0.5, ratio);
+        if (edgeOn) points.forEach((p) => (p.x = 0.5 + (p.x - 0.5) * 0.02));
+        return tracker.update({ landmarks: [points] }, time, 1)[0];
+    };
+    update(0, 0.7);
+    update(70, 0.7);
+    update(105, 0.1, true);
+    assert.equal(update(185, 0.1, true).edge, null);
+    tracker.update({ landmarks: [] }, 210, 1);
+    assert.equal(update(260, 0.1).edge, null);
+    assert.equal(update(277, 0.1).edge, null);
+    assert.equal(update(349, 0.1).edge, "pinch");
+});
+
+test("profile calibration stores only bounded settings and isolates accounts", async () => {
+    const { InputProfile } = await import("../js/magic/profile.mjs");
+    const storage = new Map();
+    const db = {
+        getItem: (k) => storage.get(k),
+        setItem: (k, v) => storage.set(k, v),
+        removeItem: (k) => storage.delete(k),
+    };
+    const a = new InputProfile("alpha", db),
+        b = new InputProfile("beta", db);
+    a.start();
+    for (let i = 0; i < 60; i++)
+        a.sample({
+            id: 1,
+            reliable: true,
+            palmSize: 0.19,
+            ratio: i % 3 === 0 ? 0.14 : 0.5,
+            point: { x: 0.4 + i / 200, y: 0.6 },
+        });
+    assert.ok(a.finish());
+    assert.ok(a.value.reach <= 1.65 && a.value.reach > 1);
+    assert.ok(!JSON.stringify([...storage]).includes('"samples"'));
+    assert.equal(b.value.reach, 1);
+    a.confirm({ side: "left", reliable: true, ratio: 0.18 });
+    assert.equal(new InputProfile("alpha", db).leading, "left");
+    a.reset();
+    assert.equal(new InputProfile("alpha", db).leading, null);
+    assert.deepEqual(a.map({ x: 0.5, y: 0.5 }), { x: 0.5, y: 0.5 });
+});
+
+test("virtual sockets require compatible orientation, size and distance", async () => {
+    const { fitsSocket } = await import("../js/magic/workbench.mjs");
+    assert.ok(fitsSocket(0.04, 0.08, 1.02));
+    for (const args of [
+        [1, 0, 1],
+        [0, 0.8, 1],
+        [0, 0, 0.7],
+    ])
+        assert.ok(!fitsSocket(...args));
+});
+
+test("invalid or occluded joint is held relative to the wrist without moving neighboring joints", async () => {
+    const { PoseFilter } = await import("../js/magic/pose.mjs");
+    const filter = new PoseFilter(),
+        a = landmarks(0.44, 0.55);
+    filter.update(a, 33, 0.2, 1.33);
+    const b = a.map((p) => ({ ...p, x: p.x + 0.005 }));
+    b[8].y = -0.45;
+    const pose = filter.update(b, 33, 0.2, 1.33);
+    assert.ok(filter.recovered.has(8));
+    assert.equal(pose[8].y, a[8].y);
+    assert.ok(!filter.recovered.has(7));
+});
+
+test("engineering tools share one model, preserve nested transforms and restore inspection", async (t) => {
+    const T = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const { Workbench } = await import("../js/magic/workbench.mjs");
+    const prev = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => ({ fillText() {} }) }) };
+    t.after(() => {
+        if (prev) globalThis.document = prev;
+        else delete globalThis.document;
+    });
+    const scene = {
+        world: new T.Scene(),
+        camera: new T.PerspectiveCamera(),
+        focus: new T.Vector3(),
+        fitBounds() {},
+    };
+    const b = new Workbench(scene, () => {});
+    b.setTool("explode", false);
+    b.advanceLayout(1);
+    assert.ok(b.lid.node.position.distanceTo(b.lid.home) > 0.5);
+    assert.equal(b.lid.node.parent, b.cpu.node);
+    b.setTool("move");
+    b.selected = b.cpu;
+    const before = b.pose(b.cpu);
+    b.setTool("inspect", false);
+    assert.ok(b.pose(b.cpu).position.y > before.position.y);
+    assert.equal(b.fan.body.visible, false);
+    b.grab(b.cpu);
+    const target = b.pose(b.cpu);
+    target.position.x += 0.6;
+    b.setTarget(target);
+    b.release();
+    b.setTool("xray");
+    assert.ok(b.pose(b.cpu).position.distanceTo(before.position) < 1e-8);
+    assert.ok(b.fan.body.visible);
+    b.tick(20);
+    assert.ok(b.lid.body.material.transparent);
+    b.setTool("thermal");
+    b.tick(100);
+    assert.ok(b.cpu.temp > 28);
+    b.setTool("signals");
+    b.tick(30);
+    assert.equal(b.lid.body.material.transparent, false);
+    assert.ok(b.routes.every((r) => r.dot.visible));
+    b.route = "ram";
+    b.running = false;
+    const phase = b.phase;
+    b.tick(100);
+    assert.equal(b.phase, phase);
+    assert.deepEqual(
+        b.routes.filter((r) => r.dot.visible).map((r) => r.target.id),
+        ["ram"],
+    );
+    b.setTool("assemble");
+    b.record();
+    b.layout(0, false);
+    assert.ok(b.lid.node.position.distanceTo(b.lid.home) < 1e-8);
+    b.undo();
+    assert.ok(b.lid.node.position.distanceTo(b.lid.home) > 0.5);
+});
+
+test("repair requires extraction, a replacement and a fitting release", async (t) => {
+    const T = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const { Workbench } = await import("../js/magic/workbench.mjs");
+    const original = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => ({ fillText() {} }) }) };
+    t.after(() => {
+        if (original) globalThis.document = original;
+        else delete globalThis.document;
+    });
+    const b = new Workbench({ world: new T.Scene() }, () => {});
+    b.setTool("repair", false);
+    b.repair = "fault";
+    b.grab(b.fan);
+    const extracted = b.pose(b.fan);
+    extracted.position.y += 1;
+    b.setTarget(extracted);
+    b.release();
+    assert.equal(b.repair, "extracted");
+    b.repair = "replacement";
+    assert.equal(b.snap(b.fan), false);
+    assert.ok(b.snap(b.cpu));
+    assert.equal(b.repair, "replacement");
+    b.fan.node.position.copy(b.fan.home);
+    assert.ok(b.snap(b.fan));
+    assert.equal(b.repair, "installed");
+});
+
+test("guided assembly only starts power after seating every required module in order", async (t) => {
+    const T = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const { Workbench } = await import("../js/magic/workbench.mjs");
+    const original = globalThis.document;
+    globalThis.document = { createElement: () => ({ getContext: () => ({ fillText() {} }) }) };
+    t.after(() => {
+        if (original) globalThis.document = original;
+        else delete globalThis.document;
+    });
+    const b = new Workbench({ world: new T.Scene() }, () => {});
+    b.setTool("assemble", false);
+    b.startAssembly(false);
+    b.advanceLayout(1);
+    assert.equal(b.nextPart, b.board);
+    assert.equal(b.snap(b.cpu), false);
+    for (const part of b.assemblyOrder) {
+        b.grab(part);
+        part.node.position.copy(part.home);
+        b.release();
+        assert.equal(b.nextPart, part);
+        assert.ok(b.snap(part));
+    }
+    assert.ok(b.powered);
+    b.grab(b.cpu);
+    assert.equal(b.powered, false);
+    assert.equal(b.nextPart, b.cpu);
+    b.release();
+    b.undo();
+    assert.ok(b.powered);
+});
+
+test("open-palm menu and swipe require a reliable uninterrupted gesture outside the post-release cooldown", async () => {
+    const { GestureIntent } = await import("../js/magic/intent.mjs");
+    const intent = new GestureIntent();
+    const palm = { id: 1, reliable: true, closed: false, pose: "palm", point: { x: 0.5, y: 0.4 } };
+    intent.cooldown(0);
+    assert.equal(intent.neutral(palm, 900, true), null);
+    assert.equal(intent.neutral(palm, 1210, true), null);
+    assert.equal(intent.neutral({ ...palm, reliable: false }, 1800, true), null);
+    assert.equal(intent.neutral(palm, 1900, true), null);
+    assert.equal(intent.neutral(palm, 2760, true), "menu");
+    assert.equal(intent.neutral(palm, 2800, true), null);
+    intent.neutral(palm, 4100, true);
+    assert.equal(intent.neutral({ ...palm, point: { x: 0.88, y: 0.42 } }, 4280, true), "back");
+    const fist = { ...palm, closed: true, pose: "fist" };
+    assert.equal(intent.lock(fist, 4800), false);
+    assert.equal(intent.lock({ ...fist, id: 2 }, 5120), false);
+    assert.equal(intent.lock({ ...fist, id: 2 }, 5580), true);
+});
+
+test("120 synthetic frames of an open hand including six edge-on intervals produce no pinch", () => {
+    const tracker = new HandIdentity();
+    let pinches = 0;
+    for (let i = 0; i < 120; i++) {
+        const edgeOn = i >= 60 && i % 10 < 7,
+            offset = Math.sin(i * 1.72) * 0.0019;
+        const points = Array.from({ length: 21 }, () => ({ x: 0.5 + offset, y: 0.51, z: 0 }));
+        points[0].y += 0.12;
+        points[9].y -= 0.08;
+        const span = edgeOn ? 0.005 : 0.2;
+        points[5].x -= span / 2;
+        points[17].x += span / 2;
+        points[4].x -= (0.057 * span) / 0.2;
+        points[8].x += (0.057 * span) / 0.2;
+        const [h] = tracker.update({ landmarks: [points] }, i * 33, 1);
+        if (h.edge === "pinch") pinches++;
+    }
+    assert.equal(pinches, 0);
 });
