@@ -5,6 +5,7 @@ import { HandIdentity, Pinch, palmOrientation, pointerToScreen, toNdc } from "..
 import { GrabController } from "../js/magic/grab.mjs";
 import { apparentPalmSize, depthOffset, twoHandScale } from "../js/magic/depth.mjs";
 import { MarkerInterpolation } from "../js/magic/diagnostics.mjs";
+import { CameraTracking } from "../js/magic/tracking.mjs";
 import { MotionHistory } from "../js/magic/motion.mjs";
 import { createPhysics, LIMITS } from "../js/magic/physics.mjs";
 
@@ -89,8 +90,8 @@ test("camera markers survive dropped samples and mouse markers update immediatel
     const afterDrop = cursor.frame(100)[0].point.x;
     assert.ok(afterDrop > second && afterDrop < 0.6);
     assert.equal(cursor.frame(190)[0].opacity, 1);
-    assert.ok(cursor.frame(290)[0].opacity < 1);
-    assert.equal(cursor.frame(314).length, 0);
+    assert.ok(cursor.frame(320)[0].opacity < 1);
+    assert.equal(cursor.frame(346).length, 0);
     assert.equal(cursor.dirty, true);
 
     cursor.update([mark("mouse", 0.4)], 400);
@@ -114,6 +115,55 @@ test("camera marker does not flash or teleport when tracking changes its hand ID
     assert.ok(resumed > 0.2 && resumed < 0.29);
     const next = cursor.frame(233)[0].point.x;
     assert.ok(next > resumed && next - resumed <= 0.042);
+});
+
+test("camera marker does not fade during a brief stall without tracking results", () => {
+    const cursor = new MarkerInterpolation();
+    cursor.update([{ id: 1, point: { x: 0.5, y: 0.5 } }], 0, true);
+    assert.equal(cursor.frame(350)[0].opacity, 1);
+    assert.ok(cursor.frame(450)[0].opacity < 1);
+    assert.equal(cursor.frame(481).length, 0);
+});
+
+test("a tracking worker takes the newest waiting frame as soon as its current result arrives", async (t) => {
+    let callback;
+    const video = {
+        readyState: 2,
+        requestVideoFrameCallback(next) { callback = next; return 1; },
+    };
+    const tracker = new CameraTracking(video, () => {}, () => {}, { camera() {}, tracking() {}, setDelegate() {} });
+    const worker = { postMessage() {} };
+    const restoreGlobals = [
+        ["document", globalThis.document],
+        ["Worker", globalThis.Worker],
+    ];
+    globalThis.document = { hidden: false };
+    globalThis.Worker = class { constructor() { return worker; } };
+    t.after(() => {
+        for (const [key, value] of restoreGlobals) {
+            if (value === undefined) delete globalThis[key];
+            else globalThis[key] = value;
+        }
+    });
+
+    const ready = tracker.startWorker(0, "CPU");
+    worker.onmessage({ data: { type: "ready", delegate: "CPU" } });
+    await ready;
+    tracker.backend = "worker";
+    tracker.lastTimestamp = -Infinity;
+    tracker.lastResult = performance.now();
+    const sent = [];
+    tracker.transferFrame = frame => {
+        tracker.busy = { frame };
+        sent.push(frame);
+    };
+    tracker.schedule();
+    for (const [number, time] of [[1, 32], [2, 64], [3, 96]]) {
+        callback(time, { presentedFrames: number, captureTime: time - 5 });
+    }
+    assert.deepEqual(sent, [{ timestamp: 32, capturedAt: 27 }]);
+    worker.onmessage({ data: { type: "result", epoch: 0, result: { landmarks: [] }, inferenceMs: 42 } });
+    assert.deepEqual(sent, [{ timestamp: 32, capturedAt: 27 }, { timestamp: 96, capturedAt: 91 }]);
 });
 
 test("one spurious fingertip result cannot jump ahead of a stationary palm", () => {

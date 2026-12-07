@@ -30,9 +30,14 @@ const gestures = {
 };
 
 function showSkeleton(hands) {
-    if (stencil.width !== video.videoWidth || stencil.height !== video.videoHeight) {
-        stencil.width = video.videoWidth;
-        stencil.height = video.videoHeight;
+    if (hands.length && video.videoWidth) {
+        const ratio = Math.min(window.devicePixelRatio || 1, 1.5);
+        const width = Math.max(1, Math.round(video.clientWidth * ratio));
+        const height = Math.max(1, Math.round(width * video.videoHeight / video.videoWidth));
+        if (stencil.width !== width || stencil.height !== height) {
+            stencil.width = width;
+            stencil.height = height;
+        }
     }
     const { width, height } = stencil;
     ink.clearRect(0, 0, width, height);
@@ -41,21 +46,24 @@ function showSkeleton(hands) {
         const color = hand.id % 2 ? "#9ef4c5" : "#acdfff";
         ink.strokeStyle = color;
         ink.fillStyle = color;
+        ink.beginPath();
         for (const bone of connections) {
-            ink.beginPath();
             const first = hand.landmarks[bone[0]];
             ink.moveTo(first.x * width, first.y * height);
             for (let index = 1; index < bone.length; index++) {
                 const point = hand.landmarks[bone[index]];
                 ink.lineTo(point.x * width, point.y * height);
             }
-            ink.stroke();
         }
+        ink.stroke();
+        ink.beginPath();
         for (const point of hand.landmarks) {
-            ink.beginPath();
-            ink.arc(point.x * width, point.y * height, 3, 0, Math.PI * 2);
-            ink.fill();
+            const x = point.x * width;
+            const y = point.y * height;
+            ink.moveTo(x + 2, y);
+            ink.arc(x, y, 2, 0, Math.PI * 2);
         }
+        ink.fill();
     }
 }
 
@@ -94,6 +102,7 @@ async function mount() {
     let trackingHands = 0;
     let waitingForTracking = false;
     let displayedGrab = null;
+    let skeletonMissingSince = null;
 
     function applyHands(hands, time, fromCamera = false) {
         grab.update(hands, time);
@@ -120,6 +129,7 @@ async function mount() {
         identity.clear();
         lastTracking = null;
         waitingForTracking = false;
+        skeletonMissingSince = null;
         gestureLabel.textContent = "—";
         showHandCount(0);
         showSkeleton([]);
@@ -152,12 +162,17 @@ async function mount() {
         const hands = identity.update(result, time, video.videoWidth / video.videoHeight);
         showHandCount(hands.length);
         applyHands(hands, lastTracking, true);
-        if (previewToggle.checked) showSkeleton(hands);
+        if (previewToggle.checked) {
+            if (hands.length) {
+                showSkeleton(hands);
+                skeletonMissingSince = null;
+            } else skeletonMissingSince ??= lastTracking;
+        }
         const detail = grab.hint || (grab.state === "tracking_lost" ? "Рука скрылась. Удерживаем последнюю безопасную позу."
             : grab.state === "grab_one" ? "Поверни кисть для вращения или двигай рукой для перемещения."
             : hands.length ? "Наведи маркер на предмет и соедини пальцы." : "Руки не найдены. Покажи ладонь перед камерой.");
         setMessage(detail);
-    }, diagnostics);
+    }, diagnostics, scene.supportsTrackingGPU());
 
     function mouseHand(event, closed, edge = null) {
         const rect = stage.getBoundingClientRect();
@@ -210,7 +225,13 @@ async function mount() {
         physics.reset();
         setMessage("Сцена сброшена. " + (activeState === "active" ? "Покажи открытую ладонь перед камерой." : defaultMessage));
     });
-    on(previewToggle, "change", updatePreview);
+    on(previewToggle, "change", () => {
+        if (!previewToggle.checked) {
+            showSkeleton([]);
+            skeletonMissingSince = null;
+        }
+        updatePreview();
+    });
 
     const observer = new ResizeObserver(() => {
         scene.resize();
@@ -226,9 +247,12 @@ async function mount() {
         } else if (trackingAge > 300 && !waitingForTracking) {
             waitingForTracking = true;
             grab.pauseTracking();
-            interpolation.update([], time);
             showHandCount(0);
+            skeletonMissingSince ??= lastTracking + 300;
+        }
+        if (skeletonMissingSince !== null && time - skeletonMissingSince >= 160) {
             showSkeleton([]);
+            skeletonMissingSince = null;
         }
         const elapsed = frameTime == null ? 0 : time - frameTime;
         const physicsStart = performance.now();

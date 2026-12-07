@@ -8,6 +8,7 @@ self.onmessage = async ({ data }) => {
         try {
             const { makeHandModel } = await import("./hand-model.mjs");
             model = await makeHandModel(data.delegate);
+            model.detectForVideo(new OffscreenCanvas(192, 144), 0);
             self.postMessage({ type: "ready", delegate: data.delegate });
         } catch {
             self.postMessage({ type: "error" });

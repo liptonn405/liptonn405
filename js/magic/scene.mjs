@@ -99,10 +99,18 @@ export class LabScene {
     }
 
     setTrackingQuality(enabled) {
-        const ratio = Math.min(window.devicePixelRatio || 1, enabled ? 1.25 : 1.5);
+        this.trackingQuality = enabled;
+        const ratio = Math.min(window.devicePixelRatio || 1, enabled ? 1 : 1.5);
         if (ratio === this.renderer.getPixelRatio()) return;
         this.renderer.setPixelRatio(ratio);
         this.resize();
+    }
+
+    supportsTrackingGPU() {
+        const gl = this.renderer.getContext();
+        const info = gl.getExtension("WEBGL_debug_renderer_info");
+        const renderer = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+        return Boolean(renderer && !/swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer));
     }
 
     depth(position) {
@@ -191,7 +199,8 @@ export class LabScene {
             this.hover = hover;
         }
         if (moved) this.shadowDirty = true;
-        const refreshShadow = this.shadowDirty && (this.resized || time - (this.lastShadow ?? -Infinity) >= 32);
+        const shadowInterval = this.trackingQuality ? 64 : 32;
+        const refreshShadow = this.shadowDirty && (this.resized || time - (this.lastShadow ?? -Infinity) >= shadowInterval);
         if (moved || selectionChanged || refreshShadow) {
             this.renderer.shadowMap.needsUpdate = refreshShadow;
             this.renderer.render(this.world, this.camera);

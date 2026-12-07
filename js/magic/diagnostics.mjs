@@ -15,6 +15,7 @@ export class Diagnostics {
         this.cameraAvailable = false;
         this.tracked = 0;
         this.inferenceMs = 0;
+        this.trackingLatencyMs = 0;
         this.physicsMs = 0;
         this.frameMs = 0;
     }
@@ -29,10 +30,12 @@ export class Diagnostics {
         this.cameraFrames = 0;
         this.tracked = 0;
         this.inferenceMs = 0;
+        this.trackingLatencyMs = 0;
         this.hands = 0;
         this.write("camera", "—");
         this.write("tracking", "—");
         this.write("inference", "—");
+        this.write("latency", "—");
         this.write("hands", "0");
     }
 
@@ -41,9 +44,10 @@ export class Diagnostics {
         this.cameraFrames += frames;
     }
 
-    tracking(ms, hands) {
+    tracking(ms, hands, latency) {
         this.tracked++;
         this.inferenceMs += ms;
+        this.trackingLatencyMs += Math.max(0, latency);
         this.hands = hands;
     }
 
@@ -61,6 +65,7 @@ export class Diagnostics {
         this.write("camera", active && this.cameraAvailable ? fps(this.cameraFrames) : "—");
         this.write("tracking", active ? fps(this.tracked) : "—");
         this.write("inference", active ? avg(this.inferenceMs, this.tracked) : "—");
+        this.write("latency", active ? avg(this.trackingLatencyMs, this.tracked) : "—");
         this.write("physics", avg(this.physicsMs, this.frames));
         this.write("frame", avg(this.frameMs, this.frames));
         this.write("hands", String(this.hands));
@@ -88,6 +93,11 @@ export class MarkerInterpolation {
                 }
             }
         }
+        if (camera) {
+            for (const [id, slot] of this.slots) {
+                if (!present.has(id)) slot.expires = Math.min(slot.expires, time + INPUT.markerGraceMs);
+            }
+        }
         for (const marker of markers) {
             let slot = this.slots.get(marker.id);
             if (!slot && camera) slot = this.reuseSlot(marker, present, time);
@@ -101,7 +111,7 @@ export class MarkerInterpolation {
             }
             if (!camera || this.acceptGoal(slot, marker.point, time)) slot.goal = marker.point;
             slot.camera = camera;
-            slot.expires = camera ? time + INPUT.markerGraceMs : Infinity;
+            slot.expires = camera ? time + INPUT.markerStallMs : Infinity;
             if (slot.closed !== marker.closed || slot.holding !== marker.holding) this.pending = true;
             slot.closed = marker.closed;
             slot.holding = marker.holding;
@@ -122,6 +132,7 @@ export class MarkerInterpolation {
         this.slots.delete(nearest.id);
         nearest.id = marker.id;
         nearest.candidate = null;
+        nearest.recovering = true;
         this.slots.set(marker.id, nearest);
         this.pending = true;
         return nearest;
@@ -130,7 +141,8 @@ export class MarkerInterpolation {
     acceptGoal(slot, point, time) {
         const jump = Math.hypot(point.x - slot.goal.x, point.y - slot.goal.y);
         const previous = slot.candidate;
-        if (jump > INPUT.markerJumpDistance && !(previous && time - previous.time < INPUT.markerGraceMs
+        const jumpLimit = slot.recovering ? INPUT.markerJumpDistance : INPUT.markerJumpDistance * 1.5;
+        if (jump > jumpLimit && !(previous && time - previous.time < INPUT.markerGraceMs
             && Math.hypot(point.x - previous.point.x, point.y - previous.point.y) < INPUT.markerJumpDistance)) {
             slot.candidate = { point, time };
             return false;
@@ -155,9 +167,13 @@ export class MarkerInterpolation {
             slot.lastFrame = Math.max(lastFrame, time);
             const dx = goal.x - point.x;
             const dy = goal.y - point.y;
-            const settle = Math.abs(dx) + Math.abs(dy) < 0.00025;
-            const alpha = camera && !settle
-                ? Math.min(1 - Math.exp(-dt / INPUT.markerSmoothingMs), INPUT.markerMaxSpeed * dt / (1000 * Math.hypot(dx, dy)))
+            const distance = Math.hypot(dx, dy);
+            if (distance < 0.02 && !slot.candidate) slot.recovering = false;
+            const response = Math.min(1, distance / 0.07);
+            const tau = INPUT.markerSmoothingMs + (INPUT.markerFastSmoothingMs - INPUT.markerSmoothingMs) * response;
+            const speed = slot.recovering ? INPUT.markerRecoverySpeed : INPUT.markerMaxSpeed;
+            const alpha = camera && distance >= 0.00025
+                ? Math.min(1 - Math.exp(-dt / tau), speed * dt / (1000 * distance))
                 : 1;
             const x = point.x + dx * alpha;
             const y = point.y + dy * alpha;

@@ -3,11 +3,14 @@ export const INPUT = {
     cursorJumpDistance: 0.12,
     nearSmoothingMs: 30,
     fastSmoothingMs: 9,
-    markerSmoothingMs: 34,
+    markerSmoothingMs: 27,
+    markerFastSmoothingMs: 15,
     markerGraceMs: 280,
+    markerStallMs: 480,
     markerFadeMs: 70,
     markerJumpDistance: 0.16,
-    markerMaxSpeed: 2.6,
+    markerMaxSpeed: 4.2,
+    markerRecoverySpeed: 2.6,
     depthSensitivity: 5.2,
     depthDeadZone: 0.035,
     depthSmoothingMs: 76,
@@ -30,7 +33,6 @@ export const MOTION = {
 };
 
 export const TRACKER = {
-    delegate: "CPU",
-    maxFrameSide: 480,
-    minFrameMs: 30,
+    maxFrameSide: 384,
+    minFrameMs: 20,
 };

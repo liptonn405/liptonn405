@@ -33,7 +33,7 @@ function deadline(promise, seconds, name, dispose = () => {}) {
 const stopStream = stream => stream.getTracks().forEach(track => track.stop());
 
 export class CameraTracking {
-    constructor(video, onState, onFrame, diagnostics) {
+    constructor(video, onState, onFrame, diagnostics, preferGPU = false) {
         this.video = video;
         this.diagnostics = diagnostics;
         this.onState = onState;
@@ -43,6 +43,7 @@ export class CameraTracking {
         this.previewVisible = true;
         this.epoch = 0;
         this.resizeFrames = true;
+        this.preferGPU = preferGPU;
     }
 
     async start() {
@@ -57,7 +58,7 @@ export class CameraTracking {
         let phase = "camera";
         try {
             const stream = await deadline(navigator.mediaDevices.getUserMedia({
-                video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+                video: { facingMode: "user", width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 30 } },
                 audio: false,
             }), 25, "CameraTimeout", stopStream);
             if (sequence !== this.sequence) {
@@ -80,6 +81,7 @@ export class CameraTracking {
             await this.prepare(sequence);
             if (sequence !== this.sequence) return;
             this.lastFrame = null;
+            this.latestFrame = null;
             this.lastCameraCount = null;
             this.lastResult = performance.now();
             this.lastTimestamp = -Infinity;
@@ -96,14 +98,17 @@ export class CameraTracking {
 
     async prepare(sequence) {
         if (typeof Worker === "function" && typeof OffscreenCanvas === "function" && typeof createImageBitmap === "function") {
-            try {
-                await this.startWorker(sequence);
-                if (sequence === this.sequence) this.backend = "worker";
-                return;
-            } catch {
-                if (sequence !== this.sequence) return;
-                this.worker?.terminate();
-                this.worker = null;
+            const delegates = this.preferGPU ? ["GPU", "CPU"] : ["CPU"];
+            for (const delegate of delegates) {
+                try {
+                    await this.startWorker(sequence, delegate);
+                    if (sequence === this.sequence) this.backend = "worker";
+                    return;
+                } catch {
+                    if (sequence !== this.sequence) return;
+                    this.worker?.terminate();
+                    this.worker = null;
+                }
             }
         }
         const previous = this.legacyQueue ?? Promise.resolve();
@@ -122,29 +127,32 @@ export class CameraTracking {
         await deadline(loading, 22, "ModelTimeout");
     }
 
-    startWorker(sequence, delegate = TRACKER.delegate) {
+    startWorker(sequence, delegate) {
         const worker = new Worker(new URL("./tracking-worker.js", import.meta.url));
         this.worker = worker;
         const init = new Promise((resolve, reject) => {
             worker.onmessage = ({ data }) => {
-                if (sequence !== this.sequence) return;
+                if (sequence !== this.sequence || worker !== this.worker) return;
                 if (data.type === "ready") {
+                    this.workerDelegate = delegate;
                     this.diagnostics.setDelegate(data.delegate + " · worker");
                     resolve();
                 } else if (data.type === "error") {
-                    if (this.backend === "worker") this.trackingError();
+                    if (this.backend === "worker") this.workerFailed();
                     else reject(new Error("Hand model worker failed"));
                 } else if (data.type === "result") {
+                    const frame = this.busy?.frame;
                     this.busy = null;
-                    if (data.epoch === this.epoch && !document.hidden) {
-                        this.publish(data.result, data.timestamp, data.inferenceMs);
+                    if (frame && data.epoch === this.epoch && !document.hidden) {
+                        this.publish(data.result, frame, data.inferenceMs);
                     }
+                    this.processLatestFrame();
                 }
             };
             worker.onerror = event => {
                 event.preventDefault();
-                if (sequence !== this.sequence) return;
-                if (this.backend === "worker") this.trackingError();
+                if (sequence !== this.sequence || worker !== this.worker) return;
+                if (this.backend === "worker") this.workerFailed();
                 else reject(new Error("Hand model worker failed"));
             };
             worker.postMessage({ type: "init", delegate });
@@ -157,15 +165,34 @@ export class CameraTracking {
         this.onState("error", "Распознавание остановилось. Попробуй снова или используй мышь.");
     }
 
-    publish(result, timestamp, inferenceMs) {
-        this.lastResult = performance.now();
-        this.diagnostics.tracking(inferenceMs, result.landmarks.length);
-        this.onFrame(result, timestamp);
+    async workerFailed() {
+        if (this.workerDelegate !== "GPU") return this.trackingError();
+        const sequence = this.sequence;
+        this.pause();
+        this.worker.terminate();
+        this.backend = null;
+        this.busy = null;
+        this.latestFrame = null;
+        try {
+            await this.startWorker(sequence, "CPU");
+            if (sequence !== this.sequence) return;
+            this.backend = "worker";
+            this.lastResult = performance.now();
+            this.schedule();
+        } catch {
+            if (sequence === this.sequence) this.trackingError();
+        }
     }
 
-    async transferFrame(time) {
+    publish(result, frame, inferenceMs) {
+        this.lastResult = performance.now();
+        this.diagnostics.tracking(inferenceMs, result.landmarks.length, this.lastResult - frame.capturedAt);
+        this.onFrame(result, frame.timestamp);
+    }
+
+    async transferFrame(frame) {
         const worker = this.worker;
-        const request = { epoch: this.epoch };
+        const request = { epoch: this.epoch, frame };
         this.busy = request;
         let bitmap;
         try {
@@ -184,16 +211,35 @@ export class CameraTracking {
             }
             if (!bitmap && worker === this.worker && this.epoch === request.epoch) bitmap = await createImageBitmap(this.video);
             if (worker === this.worker && this.epoch === request.epoch && !document.hidden) {
-                worker.postMessage({ type: "frame", bitmap, timestamp: time, epoch: request.epoch }, [bitmap]);
+                worker.postMessage({ type: "frame", bitmap, timestamp: frame.timestamp, epoch: request.epoch }, [bitmap]);
                 bitmap = null;
                 return;
             }
         } catch {
-            if (worker === this.worker && this.epoch === request.epoch) this.trackingError();
+            if (worker === this.worker && this.epoch === request.epoch) this.workerFailed();
         } finally {
             if (bitmap) bitmap.close();
         }
         if (this.busy === request) this.busy = null;
+    }
+
+    processLatestFrame() {
+        const frame = this.latestFrame;
+        if (!frame || this.busy || !this.backend || document.hidden) return;
+        const minInterval = this.backend === "worker" ? TRACKER.minFrameMs : 56;
+        if (frame.timestamp - this.lastTimestamp < minInterval) return;
+        this.lastTimestamp = frame.timestamp;
+        if (this.backend === "worker") {
+            this.transferFrame(frame);
+            return;
+        }
+        try {
+            const begin = performance.now();
+            const result = this.model.detectForVideo(this.video, frame.timestamp);
+            this.publish(result, frame, performance.now() - begin);
+        } catch {
+            this.trackingError();
+        }
     }
 
     schedule() {
@@ -208,21 +254,10 @@ export class CameraTracking {
                 this.lastFrame = frameKey;
                 if (frameCount) this.diagnostics.camera(this.lastCameraCount ? Math.max(1, frameCount - this.lastCameraCount) : 1);
                 this.lastCameraCount = frameCount;
-                if (!this.busy && time - this.lastTimestamp >= (this.backend === "worker" ? TRACKER.minFrameMs : 56)) {
-                    this.lastTimestamp = time;
-                    if (this.backend === "worker") this.transferFrame(time);
-                    else {
-                        try {
-                            const begin = performance.now();
-                            const result = this.model.detectForVideo(this.video, time);
-                            this.publish(result, time, performance.now() - begin);
-                        } catch {
-                            this.trackingError();
-                        }
-                    }
-                }
+                this.latestFrame = { timestamp: time, capturedAt: metadata?.captureTime ?? time };
+                this.processLatestFrame();
             }
-            if (this.busy && performance.now() - this.lastResult > 2500) this.trackingError();
+            if (this.busy && performance.now() - this.lastResult > 2500) this.workerFailed();
             this.schedule();
         };
         const useVideoClock = this.previewVisible && this.video.requestVideoFrameCallback;
@@ -239,6 +274,7 @@ export class CameraTracking {
     suspend() {
         this.pause();
         this.epoch++;
+        this.latestFrame = null;
         this.lastResult = performance.now();
     }
 
@@ -265,6 +301,7 @@ export class CameraTracking {
         this.worker?.terminate();
         this.worker = null;
         this.busy = null;
+        this.latestFrame = null;
         this.backend = null;
         this.diagnostics.setDelegate(null);
         this.video.pause();
