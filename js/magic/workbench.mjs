@@ -181,6 +181,12 @@ export class Workbench {
         }
         return null;
     }
+    contact(point, part) {
+        const ray = this.scene.ray;
+        ray.setFromCamera(toNdc(point), this.scene.camera);
+        return ray.intersectObject(part.node, true).find(hit =>
+            hit.object.visible && hit.object.userData.pick === part)?.point;
+    }
     inBranch(part, ancestor) {
         for (let p = part; p; p = p.parent) if (p === ancestor) return true;
         return false;
@@ -442,7 +448,7 @@ export class Workbench {
                 this.powered && p === this.lid
                     ? 0x226b58
                     : p === this.held
-                      ? 0x266c5c
+                      ? (this.paused ? 0xdc8236 : 0x266c5c)
                       : p === this.hover
                         ? 0x255e71
                         : 0x000000,

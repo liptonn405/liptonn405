@@ -22,8 +22,8 @@ export function makeHardware() {
         return mesh;
     }
     const box = solid;
-    function bank(group, size, positions, color) {
-        const mesh = new T.InstancedMesh(cube, material(color), positions.length);
+    function bank(group, size, positions, color, geometry = cube) {
+        const mesh = new T.InstancedMesh(geometry, material(color), positions.length);
         const dummy = new T.Object3D();
         dummy.scale.set(...size);
         positions.forEach((p, i) => {
@@ -135,7 +135,7 @@ export function makeHardware() {
         0x384957,
     );
     for (const x of [-2.76, 2.76])
-        for (const z of [-1.57, 1.57]) {
+        for (const z of [-1.938, 1.57]) {
             solid(tray.node, [0.062, 0.27, 0.062], [x, 0.225, z], 0xc29d67, pin);
             box(tray.node, [0.10, 0.01, 0.018], [x, 0.365, z], 0x192331);
         }
@@ -147,7 +147,7 @@ export function makeHardware() {
         [0, 0.27, -0.55],
         [0, 1.02, 0],
         [5.38, 0.10, 3.04],
-        0x125549,
+        0x1b4942,
     );
     // Socket rims, package pads and via arrays are deliberately schematic.
     for (const [x, z, w, d] of [
@@ -182,7 +182,7 @@ export function makeHardware() {
     for (const [i, name] of ["Сигнальный слой", "Плоскость питания"].entries()) {
         const layer = part("copper" + i, name, i ? "Широкий полигон распределяет ток по узлам." :
             "Изолированные дорожки передают данные между микросхемами.",
-            laminate, [0, i ? -0.030 : 0.030, 0], [0, i ? -0.88 : 0.88, i ? 1.9 : -1.9],
+            laminate, [0, i ? -0.030 : 0.030, 0], [0, i ? -1.46 : 1.46, 0],
             [5.34, 0.025, 3], i ? 0x346674 : 0xb47548);
         layers.push(layer.body);
     }
@@ -202,27 +202,32 @@ export function makeHardware() {
         "Распределяет тепло к системе охлаждения.",
         cpu,
         [0, 0.194, 0],
-        [-1.06, 0.7, 0.12],
+        [0, 1.04, 0],
         [1.05, 0.11, 0.95],
-        0xb0bec7,
+        0x959da1,
     );
-    legend(lid.node, "CPU  /  CORE", 0, 0, 0.84, 0.058, "#35444b");
+    legend(lid.node, "CPU   /   CORE", -.045, -.105, .73, .058, "#333d42");
+    legend(lid.node, "BGA   01   •   REV A", -.035, .027, .74, .058, "#465051");
+    legend(lid.node, "A0   16M", -.234, .138, .34, .058, "#465051");
+    solid(lid.node, [.023,.003,.023], [-.428,.057,.381], 0x394249, pin);
     const die = part(
         "die",
         "Кристалл",
         "Условная схема ядра и кэш-памяти на подложке процессора.",
         cpu,
         [0, 0.113, 0],
-        [0.94, 0.34, -0.34],
+        [0, 0.53, 0],
         [0.51, 0.026, 0.55],
         0x4995a4,
     );
-    bank(
-        die.node,
-        [0.145, 0.009, 0.12],
-        Array.from({ length: 6 }, (_, i) => [-0.086 + (i % 2) * 0.174, 0.02, -0.16 + Math.floor(i / 2) * 0.16]),
-        0xb3b4aa,
-    );
+    // Repeated logic blocks, cache banks and the interconnect are schematic.
+    const cores = Array.from({length:6}, (_,i) => [(i%2 ? 1 : -1)*.119,.017,(Math.floor(i/2)-1)*.167]);
+    bank(die.node, [.195,.007,.148], cores, 0x516c7e);
+    bank(die.node, [.057,.001,.060], cores.flatMap(([x,,z]) =>
+        [-.032,.032].map(dz => [x + Math.sign(x)*.061,.021,z+dz])), 0xb89c77);
+    bank(die.node, [.103,.001,.011], cores.flatMap(([x,,z]) =>
+        Array.from({length:8},(_,i)=>[x-Math.sign(x)*.034,.021,z-.056+i*.016])), 0x80b3b6);
+    bank(die.node, [.005,.001,.491], [[-.009,.014,0],[.009,.014,0]], 0xc0ae83);
     const pads = [];
     for (let row = 0; row < 12; row++) for (let col = 0; col < 13; col++) {
         if (row >= 2 && row <= 9 && col >= 3 && col <= 9) continue;
@@ -243,10 +248,10 @@ export function makeHardware() {
     footprints(ram.node, sockets.map(x => [x, 0]), 0.0212, 7, 6, 0.042);
     for (const [i, x] of sockets.entries()) {
         const chip = part("dram" + i, "Корпус DRAM " + (i + 1), "Банки динамической памяти хранят биты и требуют регенерации.",
-            ram, [x, 0.066, 0], [0, 0.49, -0.16], [0.32, 0.078, 0.31], 0x18232c);
+            ram, [x, 0.066, 0], [0, 0.49, 0], [0.32, 0.078, 0.31], 0x18232c);
         legend(chip.node, "D" + (i + 1), 0, 0, 0.14, 0.041);
         const memory = part("memory" + i, "Кристалл DRAM", "В массивах ячеек конденсаторы хранят заряд, а транзисторы дают доступ к нему.",
-            chip, [0, -0.042, 0], [0.38, -0.18, 0], [0.23, 0.005, 0.20], 0x55949a);
+            chip, [0, -0.042, 0], [0, -0.26, 0], [0.23, 0.005, 0.20], 0x55949a);
         bank(memory.node, [0.043, 0.0006, 0.078], Array.from({length: 8}, (_, j) =>
             [(j % 4 - 1.5) * 0.055, 0.0029, j < 4 ? -0.046 : 0.046]), 0x29475e);
     }
@@ -264,10 +269,10 @@ export function makeHardware() {
     );
     footprints(ssd.node, [[-0.45, 0], [0.18, 0]], 0.0461, 7, 7, 0.045);
     const nand = part("nand", "Память NAND", "В одном корпусе собраны кристаллы флеш-памяти.",
-        ssd, [-0.45, 0.098, 0], [-0.18, 0.4, 0], [0.51, 0.10, 0.39], 0x222931);
+        ssd, [-0.45, 0.098, 0], [0, 0.5, 0], [0.51, 0.10, 0.39], 0x222931);
     for (let i = 0; i < 3; i++) {
         const flash = part("flash" + i, "Кристалл NAND · " + (i + 1), "Слои ячеек удерживают заряд после выключения питания.",
-            nand, [0.012 * i, 0.062 + i * 0.022, 0], [(i - 1) * 0.43, 0.24 * (i + 1), -0.17 * i],
+            nand, [0.012 * i, 0.062 + i * 0.022, 0], [0, 0.19 * (i + 1), 0],
             [0.37, 0.018, 0.28], 0x586b79);
         bank(flash.node, [0.071, 0.002, 0.092],
             Array.from({length: 8}, (_, j) => [-0.126 + (j % 4) * 0.084, 0.010, j < 4 ? -0.060 : 0.060]), 0x364e68);
@@ -275,7 +280,7 @@ export function makeHardware() {
             Array.from({length: 14}, (_, j) => [-0.15 + j * 0.023, 0.010, 0.124]), 0xdcc486);
     }
     const controller = part("nvme", "Контроллер NVMe", "Обрабатывает команды PCIe и распределяет запись по ячейкам.",
-        ssd, [0.18, 0.092, 0], [0.18, 0.35, 0], [0.36, 0.086, 0.34], 0x27353d);
+        ssd, [0.18, 0.092, 0], [0, 0.5, 0], [0.36, 0.086, 0.34], 0x27353d);
     legend(controller.node, "NVMe", 0, 0, 0.27, 0.045);
     legend(ssd.node, "M.2", 0.55, 0.06, 0.24, 0.052);
     bank(ssd.node, [0.115, 0.01, 0.022],
@@ -328,22 +333,43 @@ export function makeHardware() {
         fan, [0, 0.135, 0], [0, 0.48, -0.32], [0.17, 0.07, 0.17], 0x788d96);
     const rotor = new T.Group();
     impeller.node.add(rotor);
-    const bladeGeometry = new T.SphereGeometry(1, 12, 8);
-    for (let i = 0; i < 7; i++) {
-        const blade = new T.Group();
-        blade.rotation.y = (i * 2 * Math.PI) / 7;
-        rotor.add(blade);
-        const vane = solid(blade, [0.062, 0.024, 0.106], [0.055, 0, 0.212], 0x829aa3, bladeGeometry);
-        vane.rotation.y = 0.27;
+    // A radial impeller exhausts towards the fin stack along the rear edge.
+    const blades = new T.InstancedMesh(cube, material(0x59666d), 29);
+    const vane = new T.Object3D();
+    vane.scale.set(.017,.061,.19);
+    for (let i = 0; i < blades.count; ++i) {
+        const a = 2*Math.PI*i/blades.count;
+        vane.position.set(Math.sin(a)*.232,0,Math.cos(a)*.232);
+        vane.rotation.y = a + .34;
+        vane.updateMatrix();
+        blades.setMatrixAt(i, vane.matrix);
     }
-    solid(rotor, [0.115, 0.018, 0.115], [0, 0.044, 0], 0xabb7bb, pin);
-    for (const [i,x] of [-1.095, -0.44, 0.20].entries()) {
-        const port = part("io" + i, "Разъём USB " + (i + 1), "Металлический экран окружает изолятор с сигнальными контактами.",
-            board, [x, 0.19, -1.34], [0, 0.28, -0.32], [0.50, 0.24, 0.34], 0x9caeb1);
-        legend(port.node, "J" + (i + 3), 0, 0, 0.18, 0.123, "#27383f");
-        box(port.node, [0.40, 0.14, 0.014], [0, 0, -0.176], 0x111a20);
-        bank(port.node, [0.035, 0.018, 0.018],
-            Array.from({length: 5}, (_, j) => [-0.14 + j * 0.07, -0.025, -0.188]), 0xd7b577);
+    rotor.add(blades);
+    solid(rotor, [0.115, 0.018, 0.115], [0, 0.044, 0], 0x424b52, pin);
+    legend(rotor, "DC 5V", 0, 0, .17, .055);
+    // The sockets and the openings in the side walls use one dimension table.
+    // z is measured from the tray centre. Only the socket flanges overhang the PCB.
+    const socketsIO = [
+        {side:-1, z:-1.58, width:.22, height:.23, type:"USB-C"},
+        {side:-1, z:-1.12, width:.22, height:.23, type:"USB-C"},
+        {side:-1, z:-.48, width:.36, height:.40, type:"USB-A"},
+        {side:-1, z:.17, width:.36, height:.31, type:"HDMI"},
+        {side:1, z:-1.40, width:.36, height:.40, type:"USB-A"},
+        {side:1, z:-.77, width:.22, height:.23, type:"USB-C"},
+    ];
+    const connectorVias = [];
+    for (const [i, {side, z, width, height, type}] of socketsIO.entries()) {
+        const localZ = z - board.home.z;
+        const port = part("io" + i, type + " · J" + (i + 3), type === "HDMI"
+            ? "Передаёт цифровое видео и звук на внешний экран."
+            : "Контакты данных и питания окружены заземлённым экраном.",
+            board, [side*2.73, .067 + height/2, localZ], [0,.34,0], [.41,height,width], 0x909697);
+        legend(port.node, "J" + (i + 3), 0, 0, .14, height/2 + .003, "#27383f");
+        box(port.node, [.012, height*.82, width*.86], [side*.2125, 0, 0], 0x070b10);
+        box(port.node, [.01, .044, width*.65], [side*.224, 0, 0], 0x445364);
+        bank(port.node, [.006,.015,.012], Array.from({length:6}, (_,k) =>
+            [side*.232, .013, (k-2.5)*width*.09]), 0xd7b577);
+        for (const dz of [-.041,.041]) connectorVias.push([side*2.493,localZ+dz]);
     }
     const power = part("vrm", "Преобразователь питания", "Фазы VRM понижают напряжение для ядра процессора.",
         board, [-0.35, 0.10, 0.98], [0, 0.48, 0], [1.66, 0.04, 0.58], 0x264842);
@@ -359,9 +385,9 @@ export function makeHardware() {
             power, [x, 0.055, 0.16], [0, 0.19, 0.19], [0.26, 0.062, 0.15], 0x23282b);
     }
     const caps = part("caps", "Фильтрующие конденсаторы", "Локальный запас заряда уменьшает выбросы напряжения на шине.",
-        board, [-2.49, 0.07, 0], [-0.20, 0.27, 0], [0.18, 0.032, 2.37], 0x20403a);
+        board, [-2.39, 0.07, 0], [-0.20, 0.27, 0], [0.125, 0.032, 2.37], 0x20403a);
     for (let i = 0; i < 7; i++)
-        solid(caps.node, [0.075, 0.15, 0.075], [0, 0.091, -1.08 + i * 0.36], 0xaeb7ae, pin);
+        solid(caps.node, [0.055, 0.15, 0.055], [0, 0.091, -1.08 + i * 0.36], 0xaeb7ae, pin);
     legend(board.node, "U1", -0.96, 0.51, 0.18, 0.059);
     legend(board.node, "VRM1", -0.8, 1.37, 0.30, 0.059);
     legend(board.node, "M2_1", 1.91, 1.35, 0.34, 0.059);
@@ -376,7 +402,13 @@ export function makeHardware() {
             for (const side of [-1,1]) ends.push([cx + side * 0.049, 0.080, cz]);
         }
     }
-    strip(2.43, -1.1, 8, 0, 0.10);
+    strip(2.39, -1.1, 8, 0, 0.10);
+    strip(-2.17, 1.32, 5, .14, 0);
+    strip(-1.25, -1.34, 10, .142, 0);
+    strip(0.65, -1.35, 5, .14, 0);
+    strip(-2.19, -.29, 5, .145, 0);
+    strip(1.49, .29, 7, .132, 0);
+    strip(.20, -.15, 8, 0, .091);
     strip(0.47, -0.37, 4, 0, 0.116);
     strip(0.69, -0.28, 4, 0.15, 0);
     strip(-1.29, 0.57, 6, 0, 0.13);
@@ -388,7 +420,17 @@ export function makeHardware() {
     for (let i = 0; i < 13; i++) holes.push([0.68 + i * 0.124, -1.21]);
     for (let i = 0; i < 8; i++) holes.push([2.47, 0.41 + i * 0.107]);
     for (let i = 0; i < 5; i++) holes.push([0.11 + i * 0.065, -0.91]);
-    const ring = new T.RingGeometry(0.011, 0.024, 10).rotateX(-Math.PI / 2);
+    holes.push(...connectorVias);
+    for (let i = 0; i < 5; ++i) {
+        holes.push([.17 + i*.065,-1.25], [-1.10+i*.052,-1.28], [-.49+i*.04,-1.28]);
+    }
+    // Mounting annuli and ground stitching alongside the high-speed pairs.
+    const mounts = [[-2.55,.059,-1.377],[2.54,.059,-1.377],[-2.54,.059,1.335],[2.54,.059,1.335]];
+    bank(board.node, [1,1,1], mounts, 0xb6a075, new T.RingGeometry(.052,.093,24).rotateX(-Math.PI/2));
+    bank(board.node, [.051,.003,.051], mounts, 0x0d1416, pin);
+    for (let i=0; i<9; ++i) holes.push([.42 + i*.093, -.433], [-2.20 + i*.083, -.153]);
+    for (let i=0; i<6; ++i) holes.push([.337, -.32 + i*.095], [-1.262, .47 - i*.1]);
+    const ring = new T.RingGeometry(0.009, 0.018, 10).rotateX(-Math.PI / 2);
     const vias = new T.InstancedMesh(ring, material(0xd8b670), holes.length);
     const matrix = new T.Matrix4();
     holes.forEach(([x,z],i) => vias.setMatrixAt(i, matrix.makeTranslation(x,0.058,z)));
@@ -413,9 +455,17 @@ export function makeHardware() {
     bus(5, [[-1.10,-1.28],[-1.10,-1.06],[-0.97,-0.93],[-0.97,-0.78]], 0.052, [1,0]);
     bus(5, [[-0.49,-1.28],[-0.49,-1.09],[-0.61,-0.97],[-0.61,-0.77]], 0.04, [1,0]);
     bus(7, [[0.80,0.98],[0.80,1.17],[0.63,1.34],[0.47,1.34]], 0.024, [1,0.4]);
+    for (const [x,z] of connectorVias) {
+        const side = Math.sign(x);
+        bus(1, [[x,z],[side*2.55,z],[side*2.58,z + Math.sign(side)*.03]], 0, [0,1]);
+    }
+    bus(4, [[2.49,-.92],[2.32,-.92],[2.045,-1.195],[1.77,-1.195]], .032, [0,-1]);
+    bus(3, [[2.49,-.27],[2.30,-.27],[2.21,-.36],[1.95,-.36],[1.89,-.42]], .027, [0,-1]);
+    bus(3, [[-2.49,-.53],[-2.34,-.53],[-2.17,-.36],[-1.56,-.36]], .031, [0,1]);
+    bus(3, [[-2.49,.66],[-2.34,.66],[-2.12,.44],[-1.98,.44]], .036, [0,1]);
     const copper = new T.BufferGeometry();
     copper.setAttribute("position", new T.Float32BufferAttribute(traces, 3));
-    const wiring = new T.LineSegments(copper, new T.LineBasicMaterial({color: 0x589580}));
+    const wiring = new T.LineSegments(copper, new T.LineBasicMaterial({color: 0x649584}));
     board.node.add(wiring);
     const artwork = new T.LineSegments(copper, new T.LineBasicMaterial({color: 0xffd6a1}));
     artwork.position.y = -0.042;
@@ -426,12 +476,15 @@ export function makeHardware() {
         tray, [0, 0.26, 1.55], [0, 1.11, 0.55], [5.18, 0.19, 0.98], 0x242b30);
     for (const [i, x] of [-1.78, -0.58, 0.62].entries()) {
         const cell = part("cell" + i, "Пакетная ячейка " + (i + 1), "Плоские электроды и сепаратор запаяны в гибкую оболочку.",
-            battery, [x, 0.155, 0], [0, 0.92, -0.58], [1.13, 0.114, 0.78], 0x566269);
+            battery, [x, 0.155, 0], [0, 0.92, 0], [1.13, 0.114, 0.78], 0x34393d);
+        bank(cell.node, [.027,.006,.74], [[-.53,.058,0],[.53,.058,0]], 0x75797b);
+        bank(cell.node, [1.04,.006,.025], [[0,.058,.36],[0,.058,-.36]], 0x55595c);
         legend(cell.node, "Li-ion   /   0" + (i + 1), 0, 0, 0.80, 0.061);
         bank(cell.node, [0.11, 0.016, 0.06], [[-0.27, 0, -0.421], [0.27, 0, -0.421]], 0xbfaa81);
     }
+    bank(battery.node, [.09,.014,.028], Array.from({length:6},(_,i)=>[1.62+i*.112,.104,-.455]), 0xbb9c64);
     const bms = part("bms", "Контроллер батареи", "Измеряет напряжения ячеек и отключает пакет при перегрузке.",
-        battery, [1.90, 0.15, 0], [0.12, 0.75, -0.37], [0.83, 0.10, 0.62], 0x42665b);
+        battery, [1.90, 0.15, 0], [0, 0.75, 0], [0.83, 0.10, 0.62], 0x42665b);
     box(bms.node, [0.29, 0.066, 0.28], [-0.147, 0.084, 0], 0x1c2427);
     bank(bms.node, [0.127, 0.052, 0.075],
         Array.from({length: 4}, (_, i) => [0.214, 0.077, -0.18 + i * 0.12]), 0xbcbc9e);
@@ -440,6 +493,11 @@ export function makeHardware() {
 
     const cooler = part("cooler", "Теплосъёмник", "Медная пластина и тепловая трубка переносят тепло к рёбрам у вентилятора.",
         tray, [-0.62, 0.782, -0.79], [0.32, 1.78, -2.03], [1.18, 0.10, 1.03], 0xb97751);
+    for (const x of [-.49,.49]) for (const z of [-.42,.42]) {
+        solid(cooler.node, [.062,.042,.062], [x,.071,z], 0x858683, pin);
+        box(cooler.node, [.08,.005,.012], [x,.094,z], 0x26272a);
+        box(cooler.node, [.012,.005,.08], [x,.094,z], 0x26272a);
+    }
     const radiator = part("radiator", "Пакет рёбер", "Поток воздуха вентилятора уносит тепло с медных пластин.",
         cooler, [-1.35, 0.032, -1.13], [-0.45, 0.40, -0.29], [0.72, 0.036, 0.33], 0x98542d);
     const pipe = new T.CatmullRomCurve3([
@@ -450,44 +508,88 @@ export function makeHardware() {
     bank(radiator.node, [0.025,0.14,0.31], Array.from({length:16},(_,i)=>[-0.3375+i*0.045,-0.088,0]),0x697679);
 
     const deck = part("deck", "Верхняя панель", "Жёсткая панель несёт клавиатуру и ёмкостный тачпад.",
-        tray, [0, 1.06, 0], [-6.28, 0, 0], [5.94, 0.14, 4.45], 0xa3b0bd);
-    for (const x of [-2.91, 2.91]) {
-        box(tray.node, [0.10, 0.90, 4.29], [x, 0.54, 0], 0x778999);
-        for (const z of [-1.15, -0.60])
-            box(tray.node, [0.012, 0.35, 0.37], [Math.sign(x) * 2.965, 0.54, z], 0x142334);
-        bank(tray.node, [0.012, 0.41, 0.032],
-            Array.from({length: 14}, (_,i) => [Math.sign(x) * 2.965, 0.54, -0.12 + i * 0.061]), 0x182636);
+        tray, [0, 1.06, 0], [-6.28, 0, 0], [5.94, 0.14, 4.45], 0x646c75);
+    // Open-topped slots let the PCB rise after the deck and its lintels lift off.
+    for (const side of [-1, 1]) {
+        let start = -2.12;
+        const wall = end => box(tray.node, [.10,.90,end-start], [side*2.91,.54,(start+end)/2], 0x48505a);
+        for (const {z, width, height} of socketsIO.filter(port => port.side === side)) {
+            const cut = width + .036;
+            wall(z-cut/2);
+            box(tray.node, [.10,.23,cut], [side*2.91,.205,z], 0x48505a);
+            const h = .63-height;
+            box(deck.node, [.10,h,cut], [side*2.91,-.07-h/2,z], 0x48505a);
+            start = z+cut/2;
+        }
+        wall(2.12);
     }
-    for (const z of [-2.17, 2.17]) box(tray.node, [5.78, 0.90, 0.10], [0, 0.54, z], 0x8296a5);
-    box(tray.node, [0.92, 0.11, 0.018], [0, 0.92, 2.22], 0x465964);
+    box(tray.node, [5.76,.90,.10], [0,.54,2.17], 0x48505a);
+    box(tray.node, [4.42,.90,.10], [.67,.54,-2.17], 0x48505a);
+    box(tray.node, [.46,.90,.10], [-2.65,.54,-2.17], 0x48505a);
+    // Exhaust grille directly behind the fins.
+    box(tray.node, [.88,.49,.10], [-1.98,.335,-2.17], 0x48505a);
+    bank(tray.node, [.022,.41,.10], Array.from({length:18},(_,i)=>[-2.405+i*.05,.785,-2.17]), 0x343b41);
+    box(tray.node, [1.15,.14,.018], [0,.92,2.222], 0x20262c);
     const keyboard = part("keyboard", "Клавиатура", "Матрица контактов сообщает контроллеру строку и столбец нажатой клавиши.",
-        deck, [0, 0.087, -0.57], [0, 0.54, -0.74], [5.04, 0.034, 2.16], 0x17212c);
-    const keys = [], strokes = [];
-    for (let row = 0; row < 6; row++) {
-        for (let k = 0; k < 14; k++) {
-            if (row === 5 && k >= 4 && k <= 9) continue;
-            const x = -2.30 + k * 0.35 + (row % 2) * 0.05;
-            const z = -0.87 + row * 0.346;
-            keys.push([x, 0.061, z]);
-            strokes.push([x - 0.055, 0.107, z - 0.045]);
+        deck, [0, 0.087, -0.57], [0, 0.54, -0.74], [5.04, 0.034, 2.16], 0x101316);
+    // Widths in keyboard units. One instanced keycap geometry and a shared
+    // transparent atlas keep the key legends to a single draw call.
+    const rows = [
+        "Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Ins Del",
+        "~ 1 2 3 4 5 6 7 8 9 0 - = ⌫:2",
+        "Tab:1.5 Q W E R T Y U I O P [ ] |:1.5",
+        "Caps:1.8 A S D F G H J K L ; ' Enter:2.2",
+        "Shift:2.25 Z X C V B N M , . / Shift:2.75",
+        "Ctrl:1.4 Fn ◆ Alt:1.2 _:4.2 Alt:1.2 Ctrl ← ↑ ↓ →",
+    ];
+    const atlas = document.createElement("canvas");
+    atlas.width = 1536;
+    atlas.height = 648;
+    const labels = atlas.getContext("2d");
+    labels.fillStyle = "#e3e6e9";
+    labels.textAlign = "center";
+    labels.textBaseline = "middle";
+    const keys = rows.map(row => row.split(" "));
+    const capsMesh = new T.InstancedMesh(packageGeometry([.30,.078,.304]),
+        material(0x24282f), keys.flat().length);
+    const keyMatrix = new T.Matrix4();
+    let index = 0;
+    for (const [row, tokens] of keys.entries()) {
+        let left = -2.46;
+        for (const token of tokens) {
+            const [label, units="1"] = token.split(":");
+            const w = Number(units)*.328;
+            const x = left + w/2, z = row ? -.61 + (row-1)*.365 : -.93;
+            keyMatrix.makeScale((w-.033)/.30, 1, row ? 1 : .66).setPosition(x,.058,z);
+            capsMesh.setMatrixAt(index++, keyMatrix);
+            labels.font = (label.length > 1 || !row ? "21" : "30") + "px sans-serif";
+            if (label !== "_") labels.fillText(label, (x/5.04+.5)*atlas.width, (z/2.16+.5)*atlas.height);
+            left += w;
         }
     }
-    bank(keyboard.node, [0.31, 0.085, 0.30], keys, 0x27313e);
-    bank(keyboard.node, [0.065, 0.005, 0.022], strokes, 0xa9c4d3);
-    box(keyboard.node, [2.05, 0.085, 0.30], [0.025, 0.061, 0.86], 0x27313e);
+    keyboard.node.add(capsMesh);
+    const print = new T.CanvasTexture(atlas);
+    print.colorSpace = T.SRGBColorSpace;
+    const letters = new T.Mesh(new T.PlaneGeometry(5.04,2.16),
+        new T.MeshBasicMaterial({map:print,transparent:true,depthWrite:false}));
+    letters.rotation.x = -Math.PI/2;
+    letters.position.y = .099;
+    keyboard.node.add(letters);
     for (const x of [-2.68, 2.68])
         bank(deck.node, [0.10, 0.005, 0.016],
-            Array.from({length: 48}, (_,i) => [x, 0.076, -1.54 + i * 0.042]), 0x526070);
+            Array.from({length: 48}, (_,i) => [x, 0.076, -1.54 + i * 0.042]), 0x242930);
     const trackpad = part("trackpad", "Тачпад", "Сетка электродов определяет положение и движение пальцев по изменению ёмкости.",
-        deck, [0, 0.084, 1.33], [0, 0.46, 0.40], [2.06, 0.022, 1.10], 0x546776);
-    box(trackpad.node, [2.02, 0.018, 1.06], [0, 0.019, 0], 0xa4b4c0);
+        deck, [0, 0.084, 1.33], [0, 0.46, 0.40], [2.06, 0.022, 1.10], 0x232931);
+    box(trackpad.node, [2.02, 0.018, 1.06], [0, 0.019, 0], 0x535b66);
 
+    solid(deck.node, [.09,.014,.09], [2.38,.081,-1.92], 0x30363d, pin);
+    solid(deck.node, [.018,.005,.018], [2.38,.091,-1.92], 0x88d8cc, pin);
     const display = part("display", "Дисплей", "Петли соединяют экран с основанием и удерживают угол наклона.",
-        tray, [0, 1.20, -2.06], [-6.28, 0, 0], [5.70, 0.12, 0.19], 0x657580);
+        tray, [0, 1.20, -2.06], [-6.28, 0, 0], [5.70, 0.12, 0.19], 0x252b32);
     const screen = new T.Group();
     display.node.add(screen);
     const panel = part("panel", "ЖК-панель", "Жидкие кристаллы управляют светом подсветки в каждом субпикселе.",
-        display, [0, 0, 0], [0, 0.42, 0.95], [5.88, 3.42, 0.13], 0x394650);
+        display, [0, 0, 0], [0, 0.42, 0.95], [5.88, 3.42, 0.13], 0x3c4146);
     screen.add(panel.node);
     panel.body.position.y = 1.76;
     panel.body.rotation.x = -0.21;
@@ -521,7 +623,15 @@ export function makeHardware() {
         map.colorSpace = T.SRGBColorSpace;
         glass.material = new T.MeshBasicMaterial({map, toneMapped: false});
     }
-    for (const x of [-2.1, 2.1]) box(display.node, [0.59, 0.13, 0.19], [x, -0.005, 0.14], 0x333e44);
+    for (const x of [-2.13, 2.13]) {
+        box(display.node, [.56,.09,.24], [x,-.025,.165], 0x242930);
+        const hinge = solid(display.node, [.087,.54,.087], [x,.018,.085], 0x8b9399, pin);
+        hinge.rotation.z = Math.PI/2;
+        for (const end of [-1,1]) {
+            const collar = solid(display.node, [.091,.031,.091], [x+end*.246,.018,.085], 0x31373c, pin);
+            collar.rotation.z = Math.PI/2;
+        }
+    }
     const routes = [ram, gpu, ssd].map((target, i) => {
         const path = new T.BufferGeometry().setFromPoints(Array.from({ length: 4 }, () => new T.Vector3()));
         const line = new T.Line(

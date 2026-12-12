@@ -72,8 +72,8 @@ export class LabScene {
         this.world.add(border);
         this.guides = [grid, border];
 
-        this.world.add(new THREE.HemisphereLight(0xc0ebe5, 0x414653, 2.0));
-        const key = new THREE.DirectionalLight(0xf6fff6, 3.4);
+        this.world.add(new THREE.HemisphereLight(0xe2e8f2, 0x444952, 1.8));
+        const key = new THREE.DirectionalLight(0xfff5eb, 3.25);
         key.position.set(-4.2, 8, 4);
         key.castShadow = true;
         Object.assign(key.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 0.5, far: 24 });
@@ -81,7 +81,7 @@ export class LabScene {
         key.shadow.bias = -0.00025;
         key.shadow.normalBias = 0.018;
         this.world.add(key);
-        const rim = new THREE.DirectionalLight(0x67afbf, 1.3);
+        const rim = new THREE.DirectionalLight(0x92bbdb, 1.6);
         rim.position.set(5, 5, -5);
         this.world.add(rim);
         const fill = new THREE.DirectionalLight(0xbadfff, 1.4);
@@ -212,6 +212,23 @@ export class LabScene {
         );
     }
 
+    renderedPose(item) {
+        const mesh = this.meshes[this.items.indexOf(item)];
+        if (!mesh) return null;
+        return {position: mesh.position.clone(), rotation: mesh.quaternion.clone(), scale: mesh.scale.x};
+    }
+
+    contact(point, item) {
+        const mesh = this.meshes[this.items.indexOf(item)];
+        this.ray.setFromCamera(toNdc(point), this.camera);
+        return this.ray.intersectObject(mesh, false)[0]?.point;
+    }
+
+    screenPoint(position) {
+        const ndc = position.clone().project(this.camera);
+        return {x: ndc.x * 0.5 + 0.5, y: 0.5 - ndc.y * 0.5};
+    }
+
     hit(point) {
         this.ray.setFromCamera(toNdc(point), this.camera);
         return this.ray.intersectObjects(this.meshes, false)[0]?.object.userData.item ?? null;
@@ -241,7 +258,11 @@ export class LabScene {
             ink.translate(x * this.width, y * this.height);
             ink.lineWidth = 2;
             ink.strokeStyle = marker.id === "mouse" ? "#d2e7dd" : marker.colorId % 2 ? "#9ef4c5" : "#acdfff";
-            ink.fillStyle = marker.holding ? ink.strokeStyle : "#162828";
+            if (marker.paused) {
+                ink.strokeStyle = "#ffc16e";
+                ink.setLineDash([4, 3]);
+            } else if (marker.holding) ink.strokeStyle = "#77ffc5";
+            ink.fillStyle = marker.holding && !marker.paused ? ink.strokeStyle : "#162828";
             ink.beginPath();
             ink.arc(0, 0, marker.closed ? size - 2 : size, 0, 2 * Math.PI);
             ink.fill();
@@ -263,28 +284,32 @@ export class LabScene {
         }
     }
 
-    render(alpha, active, hover, markers, markersChanged, time) {
+    render(alpha, active, hover, markers, markersChanged, time, heldPose, paused) {
         let moved = this.resized;
         for (let index = 0; this.meshes[0].visible && index < this.items.length; index++) {
             const item = this.items[index];
             const mesh = this.meshes[index];
-            const position = this.renderPosition.copy(item.previousPosition).lerp(item.body.translation(), alpha);
-            const rotation = this.renderRotation.copy(item.previousRotation).slerp(this.currentRotation.copy(item.body.rotation()), alpha);
-            if (mesh.position.distanceToSquared(position) > 1e-8 || Math.abs(mesh.quaternion.dot(rotation)) < 0.999999
-                || mesh.scale.x !== item.scale) {
+            const held = item === active && heldPose;
+            const position = held?.position ?? this.renderPosition.copy(item.previousPosition).lerp(item.body.translation(), alpha);
+            const rotation = held?.rotation ?? this.renderRotation.copy(item.previousRotation).slerp(this.currentRotation.copy(item.body.rotation()), alpha);
+            const poseChanged = held
+                ? !mesh.position.equals(position) || !mesh.quaternion.equals(rotation)
+                : mesh.position.distanceToSquared(position) > 1e-8 || Math.abs(mesh.quaternion.dot(rotation)) < .999999;
+            if (poseChanged || mesh.scale.x !== item.scale) {
                 mesh.position.copy(position);
                 mesh.quaternion.copy(rotation);
                 mesh.scale.setScalar(item.scale);
                 moved = true;
             }
         }
-        const selectionChanged = active !== this.active || hover !== this.hover;
+        const selectionChanged = active !== this.active || hover !== this.hover || this.paused !== paused;
         if (selectionChanged) {
             for (const mesh of this.meshes) {
                 const item = mesh.userData.item;
-                mesh.material.emissive.set(item === active ? 0x4ea78e : item === hover ? 0x378273 : 0x0);
+                mesh.material.emissive.set(item === active ? (paused ? 0xdc8236 : 0x4ea78e) : item === hover ? 0x378273 : 0x0);
                 mesh.material.emissiveIntensity = item === active ? 0.7 : 0.35;
             }
+            this.paused = paused;
             this.active = active;
             this.hover = hover;
         }

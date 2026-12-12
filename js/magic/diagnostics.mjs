@@ -114,7 +114,12 @@ export class MarkerInterpolation {
                 this.slots.set(marker.id, slot);
                 this.pending = true;
             }
-            if (!camera || this.acceptGoal(slot, marker.point, time)) slot.goal = marker.point;
+            // The controller has already filtered the camera point and resolved
+            // constraints. Interpolating it again would detach it from the grip.
+            slot.anchored = marker.anchored;
+            if (slot.paused !== marker.paused) this.pending = true;
+            slot.paused = marker.paused;
+            if (slot.anchored || !camera || this.acceptGoal(slot, marker.point, time)) slot.goal = marker.point;
             slot.camera = camera;
             slot.expires = camera ? time + INPUT.markerStallMs : Infinity;
             if (slot.closed !== marker.closed || slot.holding !== marker.holding) this.pending = true;
@@ -179,7 +184,7 @@ export class MarkerInterpolation {
             const response = Math.min(1, distance / 0.07);
             const tau = INPUT.markerSmoothingMs + (INPUT.markerFastSmoothingMs - INPUT.markerSmoothingMs) * response;
             const speed = slot.recovering ? INPUT.markerRecoverySpeed : INPUT.markerMaxSpeed;
-            const alpha = camera && distance >= 0.00025
+            const alpha = camera && !slot.anchored && distance >= 0.00025
                 ? Math.min(1 - Math.exp(-dt / tau), speed * dt / (1000 * distance))
                 : 1;
             const x = point.x + dx * alpha;

@@ -56,7 +56,7 @@
 .lab input { accent-color: var(--ice); }
 #navigation {
     position: absolute;
-    bottom: max(1.45rem,env(safe-area-inset-bottom));
+    bottom: calc(3.55rem + env(safe-area-inset-bottom));
     width: 100%;
     padding-inline: .6rem;
     pointer-events: none;
@@ -161,7 +161,7 @@
     color: #dce7ed;
 }
 #tool-hud {
-    bottom: 0.8rem;
+    bottom: 3.6rem;
     left: 0.8rem;
     width: min(23rem, calc(100% - 1.6rem));
     border-radius: 0.45rem;
@@ -257,15 +257,49 @@
     padding: 0.25rem 0.4rem;
 }
 
-#part-label { border-radius: .2rem; max-width: 90vw; }
+#part-label { border-radius: .2rem; width: max-content; max-width: 90vw; }
 @media (max-width: 37rem) {
     .lab-toolbar { gap: .25rem; inset-inline: .35rem; }
     .lab :is(button,select,a) { min-width: 2.15rem; padding: .48rem .6rem; font-size: .8rem; }
     .lab-toolbar :is(button,select,a) { padding-inline: .32rem; }
-    #navigation { bottom: .75rem; }
+    #navigation { bottom: calc(3.5rem + env(safe-area-inset-bottom)); }
     #selection-info { font-size: .82rem; }
     .lab-preview { top: 5rem; bottom: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
     .lab * { transition: none; scroll-behavior: auto; }
+}
+
+#gesture-strip {
+    position: absolute;
+    inset: auto 0 env(safe-area-inset-bottom);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(.65rem, 2.8vw, 2.5rem);
+    min-height: 3rem;
+    color: #b2c5d3;
+    font-size: .8rem;
+    pointer-events: none;
+    background: linear-gradient(transparent, #08131ebe);
+}
+#gesture-strip > span { display: flex; align-items: center; gap: .38rem; }
+#gesture-strip b { font: 500 1.24rem/1 system-ui,sans-serif; color: var(--ice); }
+.lab .aimed { outline: 2px solid var(--ice); outline-offset: 3px; }
+@media (max-width: 43rem) {
+    #gesture-strip { padding-bottom: .25rem; gap: .2rem; font-size: .69rem; line-height: 1.12; text-align: center; }
+    #gesture-strip > span { flex: 1; flex-direction: column; gap: .15rem; }
+    #gesture-strip b { font-size: 1rem; }
+}
+@media (max-height: 30rem) {
+    .lab-toolbar { top: .35rem; }
+    #gesture-strip { min-height: 2rem; font-size: .7rem; }
+    #navigation { bottom: 2.55rem; }
+    #selection-info { margin-bottom: .32rem; font-size: .76rem; }
+}
+@media (max-width: 23rem) {
+    .lab-toolbar { gap: .16rem; }
+    .lab-toolbar :is(button,select,a) { min-width: 1.9rem; padding-inline: .15rem; font-size: .74rem; }
+    #lab-mode { max-width: 28vw; }
+    #lab-start, #lab-stop { max-width: 32vw; }
 }

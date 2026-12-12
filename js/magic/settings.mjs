@@ -42,6 +42,6 @@ export const INTENT = {
     poseHoldMs: 120, lossMs: 420, stallMs: 500,
     openPalmMs: 850, palmTravel: .045, afterReleaseMs: 1200,
     menuDwellMs: 140, orbitTravel: .012, orbitDelayMs: 45,
-    pinchConfirmMs: 60, defaultPinch: .26, pinchHysteresis: .14,
-    precisionSpeed: .54, precisionGain: .65,
+    pinchConfirmMs: 28, releaseConfirmMs: 62, sampleGapMs: 210,
+    defaultPinch: .26, pinchHysteresis: .20,
 };

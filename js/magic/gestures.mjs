@@ -52,7 +52,7 @@ export class Pinch {
     pending = null;
 
     update(ratio, time, close = INTENT.defaultPinch) {
-        if (this.pending && time - this.pending.last > INTENT.poseHoldMs) this.pending = null;
+        if (this.pending && time - this.pending.last > INTENT.sampleGapMs) this.pending = null;
         const next = this.state === "open" && ratio < close ? "closed"
             : this.state !== "open" && ratio > close + INTENT.pinchHysteresis ? "open" : null;
         if (!next) {
@@ -64,7 +64,8 @@ export class Pinch {
             return null;
         }
         this.pending.last = time;
-        if (time - this.pending.time < INTENT.pinchConfirmMs) return null;
+        const confirmation = next === "closed" ? INTENT.pinchConfirmMs : INTENT.releaseConfirmMs;
+        if (time - this.pending.time < confirmation) return null;
         const previous = this.state;
         this.state = next;
         this.pending = null;
@@ -100,7 +101,14 @@ function associationCost(sample, track, time, aspect) {
         x: track.palm.x + track.dx * dt,
         y: track.palm.y + track.dy * dt,
     };
-    const movement = distance(sample.palm, prediction, aspect);
+    // A reversal after an occlusion can invalidate the last velocity estimate.
+    const movement = Math.min(distance(sample.palm, prediction, aspect),
+        distance(sample.palm, track.palm, aspect) + 0.035);
+    // A fast sweep can outrun the predictor. Retain a confirmed pinch only
+    // with matching handedness, then rebase on the next reliable sample.
+    if (track.pinch.state === "closed" && sample.handedness && sample.handedness === track.handedness
+        && movement > 0.25 && movement < 0.46 && sample.ratio < 0.38
+        && Math.abs(Math.log(sample.spread / track.spread)) < 0.3) return 0.30;
     if (movement > 0.35) return Infinity;
     const differentHand = sample.handedness && track.handedness && sample.handedness !== track.handedness;
     const sizeCost = track.spread ? Math.min(0.09, Math.abs(Math.log(sample.spread / track.spread)) * 0.06) : 0;
@@ -139,6 +147,12 @@ export class HandIdentity {
     }
 
     update(result, time, aspect) {
+        // An estimated skeleton is for the preview only. It must not move the
+        // association predictor or count as confirmation of an opening.
+        if (result.estimated) {
+            for (const track of this.tracks) track.pinch.pending = null;
+            return [];
+        }
         const sides = result.handedness ?? result.handednesses ?? [];
         const samples = result.landmarks.slice(0, 2).flatMap((points, index) => {
             const side = sides[index]?.[0];
@@ -157,11 +171,12 @@ export class HandIdentity {
             if (!track) {
                 track = {
                     filter: new PoseFilter(), id: ++this.lastId, pinch: new Pinch(), seen: time,
-                    tip: sample.tip, palm: sample.palm, ratio: sample.ratio,
+                    tip: sample.tip, palm: sample.palm,
                     dx: 0, dy: 0, handedness: sample.handedness,
                 };
                 this.tracks.push(track);
             }
+            const discontinuity = distance(sample.palm, track.palm, aspect) > 0.29;
             const dt = clamp(time - track.seen, 1, 200);
             // A fingertip can briefly jump to another landmark while the palm stays put.
             const tipJump = distance(track.tip, sample.tip, aspect) > INPUT.cursorJumpDistance
@@ -176,7 +191,6 @@ export class HandIdentity {
             track.dx = blend(track.dx, clamp((sample.palm.x - track.palm.x) / dt, -0.003, 0.003), 0.52);
             track.dy = blend(track.dy, clamp((sample.palm.y - track.palm.y) / dt, -0.003, 0.003), 0.52);
             track.palm = sample.palm;
-            track.ratio = blend(track.ratio, sample.ratio, 1 - Math.exp(-dt / 26));
             if (sample.palmSize !== null) {
                 track.palmSize = smooth(track.palmSize ?? sample.palmSize, sample.palmSize, dt, 40);
             }
@@ -184,7 +198,7 @@ export class HandIdentity {
             if (sample.handedness === track.sideCandidate) track.sideVotes++;
             else { track.sideVotes = 1; track.sideCandidate = sample.handedness; }
             if (sample.handedness && (!track.handedness || track.sideVotes >= 5)) track.handedness = sample.handedness;
-            const returning = track.missingSince != null || time - track.seen > INTENT.poseHoldMs;
+            const returning = discontinuity || track.missingSince != null || time - track.seen > INTENT.sampleGapMs;
             if (returning) track.pinch.pending = null;
             track.missingSince = null;
             track.seen = time;
@@ -193,20 +207,30 @@ export class HandIdentity {
             const palmArea=Math.abs((sample.points[5].x-sample.points[17].x)*(sample.points[9].y-sample.points[0].y)
                 -(sample.points[5].y-sample.points[17].y)*(sample.points[9].x-sample.points[0].x))*aspect;
             const foreshortened=palmArea/(sample.spread*sample.spread)<.15;
-            const reliable = !foreshortened && !track.tipCandidate && !returning &&
+            // An existing, clearly closed grip may resume immediately even when
+            // skipping one estimate took longer than the edge confirmation window.
+            const continuing = !discontinuity && track.pinch.state === "closed" && sample.ratio < .38;
+            const reliable = !foreshortened && !track.tipCandidate && (!returning || continuing) &&
                 ![0, 4, 5, 8, 9, 17].some(i => recovered.has(i));
             const oriented = palmOrientation(sample.world);
             const pose = sample.pose;
             const palmWorld = sample.world;
-            let ratio = track.ratio;
+            // Use the instantaneous normalized gap. Pinch already confirms independent
+            // samples over time, so another low-pass here would delay both edges.
+            let ratio = sample.ratio;
             if (palmWorld && oriented) {
                 const gap = (a,b) => Math.hypot(...["x","y","z"].map(k => palmWorld[a][k] - palmWorld[b][k]));
                 const tips = gap(4,8);
                 const span = (gap(0,9) + gap(5,17)) / 2;
-                if (span > 0.015 && tips > 0.0001) ratio = tips / span;
+                if (span > 0.015 && tips > 0.0001) {
+                    const spatial = tips / span;
+                    // Require clear separation in the image as well as the estimated
+                    // depth before a turned palm can release an existing grab.
+                    ratio = track.pinch.state === "closed" ? Math.min(spatial, ratio) : Math.max(spatial, ratio);
+                }
             }
             let edge = null;
-            if (reliable) edge = track.pinch.update(ratio, time, this.profile?.pinch);
+            if (reliable && !returning) edge = track.pinch.update(ratio, time, this.profile?.pinch);
             else track.pinch.pending = null;
             const closed = track.pinch.state === "closed";
             return { id: track.id, point: track.tip, edge, closed, pending:track.pinch.pending ? clamp((time-track.pinch.pending.time)/INTENT.pinchConfirmMs,0,1) : 0, landmarks, recovered, unseen:track.filter.unseen, reliable, pose:foreshortened || recovered.size ? "neutral" : pose, ratio,

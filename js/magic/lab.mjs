@@ -141,7 +141,9 @@ async function mount() {
 
     function applyHands(hands, time, fromCamera = false) {
         workspace.input(hands,time,fromCamera);
-        interpolation.update(workspace.control.markers,time,fromCamera);
+        const markers = workspace.control.markers;
+        for (const marker of markers) marker.anchored = true;
+        interpolation.update(markers, time, fromCamera);
     }
 
     function showHandCount(count) {
@@ -216,12 +218,10 @@ async function mount() {
                 });
             }
         }
-        quality=hands.some(h=>!h.reliable || h.recovered.size) ? "Частично восстановлена" : hands.length ? "Измерена" : "Нет измерения";
-        if(hands.length)lastMeasured=lastTracking;
+        quality=result.estimated ? "Оценка по последнему кадру" : hands.some(h=>!h.reliable || h.recovered.size) ? "Частично восстановлена" : hands.length ? "Измерена" : "Нет измерения";
+        if(hands.some(h=>h.reliable))lastMeasured=lastTracking;
         const grab=workspace.control;
-        const detail = grab.hint || (grab.state === "tracking_lost" ? "Рука скрылась. Удерживаем последнюю безопасную позу."
-            : grab.state === "grab_one" ? "Поверни кисть для вращения или двигай рукой для перемещения."
-            : hands.length ? "" : lastTracking-lastMeasured>3500 ? "Рук пока не видно. Проверь освещение или продолжи мышью после выключения камеры." : "Покажи ладонь перед камерой.");
+        const detail = grab.hint || (hands.length || grab.state === "tracking_lost" ? "" : lastTracking-lastMeasured>3500 ? "Рук пока не видно. Проверь освещение или продолжи мышью после выключения камеры." : "Покажи ладонь перед камерой.");
         if(lastTracking>transientUntil && !workspace.profile.samples) setMessage(detail);
     }, diagnostics, scene.supportsTrackingGPU());
 
@@ -332,7 +332,7 @@ async function mount() {
         } else if (trackingAge > 300 && !waitingForTracking) {
             waitingForTracking = true;
             grab.pauseTracking();
-            workspace.handView.reset();
+            interpolation.update(grab.markers, time, true);
             showHandCount(0);
         }
         if(activeState==="active" && previewToggle.checked && workspace.profile.value.skeleton){
@@ -392,7 +392,8 @@ async function mount() {
                 slow=fast=0;graphicsClock=time;
             }
         }
-        scene.render(alpha, grab.grab?.item, grab.hover, markers, interpolation.dirty, time);
+        scene.render(alpha, grab.grab?.item, grab.hover, markers, interpolation.dirty, time,
+            physics.held ? physics.target : null, grab.state === "tracking_lost");
         diagnostics.frame(time, elapsed, physicsMs, activeState === "active");
         frameId = requestAnimationFrame(draw);
     }

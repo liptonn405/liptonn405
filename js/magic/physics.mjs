@@ -1,12 +1,9 @@
 import RAPIER from "./vendor/rapier/rapier.mjs";
-import { Matrix3, Quaternion, Vector3 } from "./vendor/three/build/three.module.min.js";
+import { Quaternion, Vector3 } from "./vendor/three/build/three.module.min.js";
 
-import { MotionHistory, rotationVector } from "./motion.mjs";
+import { MotionHistory } from "./motion.mjs";
 
 const STEP = 1 / 60;
-const MAX_DRAG_SPEED = 12;
-const MAX_ACCELERATION = 85;
-const TARGET_RESPONSE = 1 - Math.exp(-STEP / 0.043);
 export const LIMITS = { x: 4.65, y: 5.2, z: 2.8 };
 export const ITEMS = [
     { type: "box", size: [1.12, 0.88, 1.03], color: 0x49c8a9, at: [-2.85, 0.45, 0.75] },
@@ -25,10 +22,10 @@ function shape(item, scale) {
     return new RAPIER.Cuboid(a / 2, b / 2, c / 2);
 }
 
-function halfHeight(item, scale, inverseRotation, axis) {
+function extent(item, scale, axis) {
     const [a, b, c] = item.size;
     if (item.type === "sphere") return a * scale;
-    axis.set(0, 1, 0).applyQuaternion(inverseRotation);
+
     if (item.type === "cylinder") return (Math.abs(axis.y) * b / 2 + Math.hypot(axis.x, axis.z) * a) * scale;
     return (Math.abs(axis.x) * a + Math.abs(axis.y) * b + Math.abs(axis.z) * c) * scale / 2;
 }
@@ -68,12 +65,8 @@ class Physics {
     accumulator = 0;
     held = null;
     target = null;
-    linear = new Vector3();
-    vertical = new Vector3();
-    angular = new Vector3();
-    rotation = new Quaternion();
-    rotationError = new Quaternion();
-    inertia = new Matrix3();
+    axis = new Vector3();
+    inverse = new Quaternion();
     motion = new MotionHistory();
 
     constructor() {
@@ -91,27 +84,50 @@ class Physics {
     }
 
     pose(item) {
+        if (this.anchored && this.held === item && this.target) {
+            const { position, rotation, scale } = this.target;
+            return {position: position.clone(), rotation: rotation.clone(), scale};
+        }
         return { position: new Vector3().copy(item.body.translation()), rotation: new Quaternion().copy(item.body.rotation()), scale: item.scale };
     }
 
-    grab(item) {
+    grab(item, anchored = false) {
         if (this.held) return;
+        this.anchored = anchored;
         this.held = item;
         this.target = this.pose(item);
         item.body.setLinvel(zero, true);
         item.body.setAngvel(zero, true);
-        item.body.setGravityScale(0, true);
+        item.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
         this.motion.clear();
     }
 
     setTarget(pose) {
+        const item = this.held;
+        if (!item) return;
+        // Bound the rotated collider, including its full footprint at the wall or floor.
+        this.inverse.copy(pose.rotation).invert();
+        for (const key of ["x", "y", "z"]) {
+            this.axis.set(0, 0, 0)[key] = 1;
+            this.axis.applyQuaternion(this.inverse);
+            const radius = extent(item, pose.scale, this.axis);
+            const min = key === "y" ? 0 : -LIMITS[key];
+            pose.position[key] = Math.max(min + radius, Math.min(LIMITS[key] - radius, pose.position[key]));
+        }
         this.target = pose;
+        if (Math.abs(item.scale - pose.scale) > 0.0001) this.resize(item, pose.scale);
     }
 
-    release(velocity = zero, angular = zero) {
+    release(velocity = zero, angular = zero, park = false) {
         if (!this.held) return;
         const { body } = this.held;
-        body.setGravityScale(1, true);
+        // A pointer may release between two simulation ticks.
+        if (this.anchored) {
+            body.setTranslation(this.target.position, true);
+            body.setRotation(this.target.rotation, true);
+            snapshot(this.held);
+        }
+        body.setBodyType(park ? RAPIER.RigidBodyType.Fixed : RAPIER.RigidBodyType.Dynamic, true);
         this.motion.clear();
         body.setLinvel(velocity, true);
         body.setAngvel(angular, true);
@@ -123,6 +139,7 @@ class Physics {
         this.release();
         for (const item of this.items) {
             const [x, y, z] = item.at;
+            item.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
             item.body.setTranslation({ x, y, z }, true);
             item.body.setRotation(identity, true);
             item.body.setLinvel(zero, true);
@@ -157,36 +174,17 @@ class Physics {
     }
 
     moveHeld() {
-        const item = this.held;
-        const target = this.target;
-        const body = item.body;
-        const position = body.translation();
-        const rotation = this.rotation.copy(body.rotation());
-
-        const scaleDelta = Math.max(-2 * STEP, Math.min(2 * STEP, target.scale - item.scale));
-        if (Math.abs(scaleDelta) >= 0.006) {
-            const nextScale = item.scale + scaleDelta;
-            // A uniform shrink is always contained in the old shape, including when touching a neighbor.
-            if (scaleDelta < 0 || !this.world.intersectionWithShape(position, rotation, shape(item, nextScale * 0.997),
-                undefined, undefined, undefined, body)) this.resize(item, nextScale);
+        const { body } = this.held;
+        let { position, rotation } = this.target;
+        // Direct scene grips already carry a sampled trajectory. Standalone pose
+        // commands need a bounded sweep so that collision and throw samples exist.
+        if (!this.anchored) {
+            const previous = this.held.previousPosition;
+            position = position.clone().sub(previous).clampLength(0, 9 * STEP).add(previous);
+            rotation = this.held.previousRotation.clone().rotateTowards(rotation, 8 * STEP);
         }
-
-        // Rapier resolves friction and transfers the controller's impulses between dynamic bodies.
-        rotation.invert();
-        const clearance = halfHeight(item, Math.max(item.scale, target.scale), rotation, this.vertical) + 0.008;
-        const linear = this.linear.set(target.position.x - position.x, Math.max(target.position.y, clearance) - position.y,
-            target.position.z - position.z);
-        linear.multiplyScalar(15).clampLength(0, MAX_DRAG_SPEED).sub(body.linvel())
-            .multiplyScalar(TARGET_RESPONSE).clampLength(0, MAX_ACCELERATION * STEP);
-        body.applyImpulse(linear.multiplyScalar(body.mass()), true);
-
-        this.rotationError.copy(target.rotation).multiply(rotation);
-        const angular = rotationVector(this.rotationError, this.angular).multiplyScalar(15).clampLength(0, 10)
-            .sub(body.angvel()).multiplyScalar(TARGET_RESPONSE).clampLength(0, 62 * STEP);
-        const inverse = body.effectiveWorldInvInertia();
-        this.inertia.set(inverse.m11, inverse.m12, inverse.m13, inverse.m21, inverse.m22, inverse.m23,
-            inverse.m31, inverse.m32, inverse.m33).invert();
-        body.applyTorqueImpulse(angular.applyMatrix3(this.inertia), true);
+        body.setNextKinematicTranslation(position);
+        body.setNextKinematicRotation(rotation);
     }
 
     step(seconds, time = performance.now()) {

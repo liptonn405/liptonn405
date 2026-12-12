@@ -37,6 +37,12 @@
                         <button id="tools" aria-expanded="false" aria-controls="tool-menu" hidden>Инструменты</button>
                     </div>
                 </div>
+                <div id="gesture-strip" aria-label="Жесты">
+                    <span><b aria-hidden="true">◎</b> <span id="aim-hint">Навести</span></span>
+                    <span><b aria-hidden="true">›‹</b> <span id="pinch-hint">Щипок · выбор</span></span>
+                    <span><b id="drag-icon" aria-hidden="true">⟳</b> <span id="drag-hint">Вести · поворот</span></span>
+                    <span><b aria-hidden="true">↔</b> Две руки · масштаб</span>
+                </div>
                 <span id="part-label" hidden></span>
                 <div id="tool-menu" aria-label="Инструменты стенда" hidden>
                     <button data-tool="inspect">Осмотр</button><button data-tool="explode">Разборка</button>
@@ -75,12 +81,12 @@
             <h1>Telekinesis <span>Lab</span></h1>
             <p><strong id="scene-title"></strong> · <span id="scene-mode"></span></p>
             <p>Учебная модель со схематичными соединениями. Толщины увеличены для наглядности.</p>
-            <p>Наведись на деталь и выбери её щипком, кликом или касанием. Для разбора нажми кнопку под моделью. Рукой можно навести маркер на кнопку и сделать щипок.</p>
+            <p>Наведись на деталь и выбери её щипком, кликом или касанием. Для разбора нажми кнопку под моделью. Подержи маркер на кнопке до заполнения кольца и сделай щипок. Так же переключаются режимы сверху. Для выбора из списка каждый щипок переходит к следующей детали.</p>
             <p>Удерживай и веди, чтобы вращать сцену. Для масштаба сведи или разведи две зажатые руки, два пальца на экране или прокрути колесо.</p>
             <p>В песочнице захват перемещает фигуру, поворот кисти вращает её. Отпусти в движении для броска. Вторая рука на той же фигуре меняет её размер.</p>
             <p>На сцене ← → выбирают деталь, Enter раскрывает, + и − меняют масштаб, Esc возвращает назад, R собирает ноутбук. Вращение — Shift + ← → и ↑ ↓.</p>
             <button id="view-reset">Исходный ракурс</button>
-            <label><input id="lab-preview-toggle" type="checkbox" checked> Превью камеры</label>
+            <label><input id="lab-preview-toggle" type="checkbox"> Превью камеры</label>
             <dl class="lab-readouts">
                 <div><dt>Камера</dt><dd id="lab-camera" data-state="idle">Выключена</dd></div>
                 <div><dt>Руки</dt><dd id="lab-hands">0 / 2</dd></div>

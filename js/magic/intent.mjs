@@ -80,6 +80,12 @@ export class InspectionGesture {
                 this.lostAt ??= time;
                 return null;
             }
+            if (this.pair) {
+                const survivor = closed.find(h => ids.includes(h.id));
+                this.reset();
+                if (survivor) this.drag = {id: survivor.id, point: survivor.point, time, active: false};
+                return null;
+            }
             const tap = this.drag?.pointer && !this.drag.active && this.lostAt == null;
             const point = this.drag?.point;
             this.reset();

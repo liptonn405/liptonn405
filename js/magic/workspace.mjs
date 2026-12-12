@@ -54,7 +54,9 @@ export class Workspace {
         this.guided = true;
         this.physical = new GrabController(scene, physics);
         const projection = Object.create(scene);
-        projection.hit = (point) => this.bench.hit(point);
+        projection.renderedPose = item => this.bench.pose(item);
+        projection.hit = point => this.bench.hit(point, false);
+        projection.contact = (point, item) => this.bench.contact(point, item);
         projection.near = (point, item) => this.bench.hit(point) === item;
         this.engineer = new GrabController(projection, this.bench);
         const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -270,6 +272,9 @@ export class Workspace {
     }
     sceneMode(engineering) {
         this.engineering = engineering;
+        $("pinch-hint").textContent = engineering ? "Щипок · выбор" : "Щипок · захват";
+        $("drag-hint").textContent = engineering ? "Вести · поворот" : "Вести · перенос";
+        $("drag-icon").textContent = engineering ? "⟳" : "✥";
         this.bench.root.visible = engineering;
         for (const mesh of this.scene.meshes) mesh.visible = !engineering;
         $("scene-title").textContent = engineering ? "Системная плата" : "Физический стенд";
@@ -315,37 +320,57 @@ export class Workspace {
         $("selection-info").textContent = view.selection ? view.title(view.selection) + " · " +
             (view.level ? view.selection.info : "Корпус, охлаждение и системная плата.") : "";
     }
-    guidedInput(hands,time,fromCamera) {
+    aimAction(hands, hand, time) {
+        const c = this.control;
+        const idle = !c.grab && !this.orbit && !this.handView.drag && !this.handView.pair && !this.menu;
+        const button = idle && hand && hands.filter(h => h.closed).length < 2
+            ? this.handElement(hand.point)?.closest("#lab-mode, #lab-reset, #navigation button, #part-choice")
+            : null;
+        if (!button && !this.action) return false;
+        if (this.action?.button !== button || this.action?.id !== hand?.id ||
+            (this.action && time - this.action.last > INTENT.sampleGapMs)) {
+            this.action?.button.classList.remove("aimed");
+            this.action = button ? {button, id: hand.id, start: time, last: time} : null;
+            $("aim-hint").textContent = button ? "Заполни кольцо" : "Навести";
+            button?.classList.add("aimed");
+        }
+        if (!button) return false;
+        this.action.last = time;
+        const dwell = ["lab-mode", "lab-reset", "step-back"].includes(button.id) ? 260 : 125;
+        const progress = clamp((time - this.action.start) / dwell, 0, 1);
+        c.hover = null;
+        c.state = "menu";
+        if (this.engineering && this.guided) this.inspection.highlight(null);
+        c.markers = hands.map(h => ({...h, holding: false, progress: h.id === hand.id ? progress : 0}));
+        if (progress === 1 && hand.edge === "pinch") {
+            if (button.id === "lab-mode") {
+                button.value = this.engineering ? "physics" : "engineering";
+                button.dispatchEvent(new Event("change"));
+            } else if (button.id === "part-choice") {
+                const items = this.inspection.choices;
+                this.selectPart(items[(items.indexOf(this.inspection.selection) + 1) % items.length]);
+            } else button.click();
+        }
+        return true;
+    }
+    guidedInput(hands, time, fromCamera) {
         const view = this.inspection, control = this.control;
         const edge = hands.find(h => h.edge === "pinch");
         const point = (edge ?? hands[0])?.point;
-        const button = fromCamera && point && this.handElement(point)?.closest("#navigation button, #navigation select");
-        if (this.handButton !== (button || null)) {
-            this.handButton?.classList.remove("aimed");
-            this.handButton = button || null;
-            this.handButton?.classList.add("aimed");
+        const gesture = this.handView.update(hands, time, this.scene.camera.aspect,
+            this.scene.camera.position.distanceTo(this.scene.focus));
+        if (gesture?.type === "select") {
+            const part = view.hit(gesture.point);
+            if (part || !fromCamera) this.selectPart(part);
+            if (part && fromCamera) this.profile.confirm(edge);
         }
-        if (button && !this.handView.drag && !this.handView.pair && hands.filter(h => h.closed).length < 2) {
-            if (edge) {
-                if (button.tagName === "SELECT") {
-                    const items = view.choices;
-                    this.selectPart(items[(items.indexOf(view.selection)+1)%items.length]);
-                } else button.click();
-            }
-            control.hover = null;
-        } else {
-            const gesture = this.handView.update(hands,time,this.scene.camera.aspect,this.scene.camera.position.distanceTo(this.scene.focus));
-            if (gesture?.type === "select") {
-                const part = view.hit(gesture.point);
-                if (part || !fromCamera) this.selectPart(part);
-                if (part && fromCamera) this.profile.confirm(edge);
-            }
-            if (gesture?.type === "rotate") this.scene.queueOrbit(gesture.dx,gesture.dy);
-            if (gesture?.type === "zoom") view.zoom(gesture.distance);
-            control.hover = point && !this.handView.drag && !this.handView.pair ? view.hit(point) : null;
-        }
+        if (gesture?.type === "rotate") this.scene.queueOrbit(gesture.dx, gesture.dy);
+        if (gesture?.type === "zoom") view.zoom(gesture.distance);
+        control.hover = point && !this.handView.drag && !this.handView.pair ? view.hit(point) : null;
         view.highlight(control.hover);
-        control.markers = fromCamera ? hands.map(h => ({...h,holding:h.closed})) : [];
+        if (this.handView.lostAt != null) {
+            control.markers = control.markers.map(m => ({...m, paused: true}));
+        } else control.markers = fromCamera ? hands.map(h => ({...h, holding: h.closed})) : [];
         if (this.handView.lostAt != null) control.state = "tracking_lost";
         else if (this.handView.pair) control.state = "grab_two";
         else if (this.handView.drag?.active) control.state = "orbit";
@@ -371,8 +396,9 @@ export class Workspace {
         this.scene.stopOrbit();
         this.handView.reset();
         if (this.guided && this.engineering) this.inspection.highlight(null);
-        this.handButton?.classList.remove("aimed");
-        this.handButton = null;
+        this.action?.button.classList.remove("aimed");
+        this.action = null;
+        $("aim-hint").textContent = "Навести";
         this.control.cancel();
         this.orbit = null;
         this.intent.reset();
@@ -409,6 +435,8 @@ export class Workspace {
         }
         if (this.bench.tool !== "move") this.notice("");
         this.bench.setTool(tool, this.profile.value.smart, branch);
+        $("pinch-hint").textContent = tool === "move" ? "Щипок · выбор" : tool === "measure" ? "Щипок · точка" : "Щипок · захват";
+        $("drag-hint").textContent = tool === "move" ? "Вести · поворот" : "Вести · перенос";
         if (tool === "move") {
             this.guided = true;
             const b = this.bench;
@@ -540,6 +568,7 @@ export class Workspace {
             c.update([], time);
             return;
         }
+        if (fromCamera && this.aimAction(hands, h, time)) return;
         if (this.engineering && this.guided && !this.menu) {
             this.guidedInput(hands,time,fromCamera);
             return;
@@ -590,7 +619,7 @@ export class Workspace {
         const hit =
             h?.edge === "pinch" && !c.grab
                 ? this.engineering
-                    ? b.hit(h.point)
+                    ? b.hit(h.point, false)
                     : this.scene.hit(h.point)
                 : null;
         if (h && !c.grab && h.edge === "pinch") {
@@ -621,34 +650,6 @@ export class Workspace {
         }
         const previous = c.grab,
             owner = hands.find((a) => previous?.owners.includes(a.id));
-        if (this.engineering && this.intent.lock(owner, time)) {
-            c.cancel();
-            this.notice("Поза зафиксирована.");
-            return;
-        }
-        if (
-            this.engineering &&
-            b.held &&
-            fromCamera &&
-            previous?.owners.length === 1 &&
-            owner?.closed &&
-            c.state !== "tracking_lost"
-        ) {
-            // Integrate small deltas from a fixed grip; changing gain cannot move a stationary part.
-            const grip = previous.precision;
-            if (grip && grip.id === owner.id && !hands.some((h) => h.id !== owner.id && h.edge === "pinch")) {
-                const dt = clamp(time - grip.time, 1, 160);
-                const speed = (distance(owner.point, grip.raw) * 1000) / dt;
-                const gain =
-                    INTENT.precisionGain + (1 - INTENT.precisionGain) * clamp(speed / INTENT.precisionSpeed, 0, 1);
-                const point = {
-                    x: grip.point.x + (owner.point.x - grip.raw.x) * gain,
-                    y: grip.point.y + (owner.point.y - grip.raw.y) * gain,
-                };
-                previous.precision = { id: owner.id, raw: owner.point, point, time };
-                hands = hands.map((h) => (h === owner ? { ...h, point } : h));
-            } else previous.precision = { id: owner.id, raw: owner.point, point: owner.point, time };
-        } else if (previous) previous.precision = null;
         c.update(hands, time);
         if (this.intent.palm && !c.grab) {
             const marker = c.markers.find((m) => m.id === this.intent.palm.id);
@@ -673,6 +674,7 @@ export class Workspace {
         if (this.guided) {
             this.inspection.advance(elapsed, this.reducedMotion);
         } else {
+            this.bench.paused = this.control.state === "tracking_lost";
             if (this.reducedMotion && this.bench.animation) this.bench.advanceLayout(1);
             this.bench.tick(elapsed);
         }
@@ -682,13 +684,31 @@ export class Workspace {
                 b.held || b.hover || (b.tool === "inspect" ? b.selected : null);
         label.hidden = !part || this.menu;
         if (!label.hidden) {
-            const q = part.body.getWorldPosition(this.labelPosition).project(this.scene.camera);
             const txt = (this.guided ? this.inspection.title(part) : part.name) + (b.tool === "thermal" ? " · " + Math.round(part.temp) + "°" : "");
             if (label.textContent !== txt) label.textContent = txt;
-            label.style.left =
-                clamp((q.x * 0.5 + 0.5) * this.scene.width + 13, 4, this.scene.width - label.offsetWidth - 5) +
-                "px";
-            label.style.top = clamp((0.5 - q.y * 0.5) * this.scene.height - 25, 5, this.scene.height - 26) + "px";
+            // Project the package corners so a close-up label sits beside the
+            // actual silicon. Reuse one vector as the camera or part rotates.
+            const {width, height, camera} = this.scene;
+            const {geometry, matrixWorld} = part.body;
+            part.body.updateWorldMatrix(true, false);
+            if (!geometry.boundingBox) geometry.computeBoundingBox();
+            const {min, max} = geometry.boundingBox;
+            let left = width, right = 0, top = height, bottom = 0;
+            for (let i=0; i<8; i++) {
+                const q = this.labelPosition.set(i&1 ? min.x : max.x, i&2 ? min.y : max.y, i&4 ? min.z : max.z)
+                    .applyMatrix4(matrixWorld).project(camera);
+                const x = (q.x+1)*width/2, y = (1-q.y)*height/2;
+                left = Math.min(left,x);
+                right = Math.max(right,x);
+                top = Math.min(top,y);
+                bottom = Math.max(bottom,y);
+            }
+            const w = label.offsetWidth;
+            const beside = right+w+16 < width || left > w+16;
+            const x = !beside ? (left+right-w)/2 : right+w+16 < width ? right+10 : left-w-10;
+            const y = beside ? (top+bottom)/2-12 : top-32;
+            label.style.left = clamp(x, 5, width-w-5) + "px";
+            label.style.top = clamp(y, 65, height-132) + "px";
         }
     }
     mouseRotate(hand) {

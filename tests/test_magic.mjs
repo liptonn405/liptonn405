@@ -193,8 +193,8 @@ test("normalized landmarks drive a pinch only after a stable open hand", () => {
     assert.equal(update(150, 0.6), null);
     assert.equal(update(236, 0.6), null);
     assert.equal(update(270, 0.12), null);
-    assert.equal(update(310, 0.12), null);
-    assert.equal(update(344, 0.12), "pinch");
+    assert.equal(update(310, 0.12), "pinch");
+    assert.equal(update(344, 0.12), null);
     assert.equal(update(410, 0.66), null);
     assert.equal(update(480, 0.66), "release");
 });
@@ -903,7 +903,7 @@ test("laptop inspection isolates each assembly, restores the path and reassemble
 
 test("assembled packages occupy separate volumes and top-side lanes do not cross", async t => {
     const { makeHardware } = await import("../js/magic/hardware.mjs");
-    const { Box3 } = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const { Box3, Raycaster } = await import("../js/magic/vendor/three/build/three.module.min.js");
     const previous = globalThis.document;
     globalThis.document = {createElement: () => ({getContext: () => ({fillText() {}})})};
     t.after(() => {
@@ -920,6 +920,19 @@ test("assembled packages occupy separate volumes and top-side lanes do not cross
         }
     }
 
+    const ports = parts.filter(p => /^io[0-9]+$/.test(p.id));
+    assert.equal(ports.length, 6);
+    for (const port of ports) {
+        const center = port.node.getWorldPosition(new Vector3());
+        const side = Math.sign(center.x);
+        const ray = new Raycaster(center.clone().setX(side*3.5), new Vector3(-side,0,0));
+        const first = ray.intersectObject(root,true).find(h => h.object.isMesh)?.object;
+        assert.ok(first && first.parent === port.node, port.id + " obstructed by side wall");
+        assert.ok(Math.abs(center.x)-port.size[0]/2 < board.size[0]/2);
+    }
+    for (const part of parts.filter(p => /^(lid|die|copper[01]|flash[012])$/.test(p.id))) {
+        assert.equal(Math.hypot(part.offset.x,part.offset.z),0,part.id);
+    }
     const lines = board.node.children.find(mesh => mesh.isLineSegments);
     const position = lines.geometry.attributes.position;
     const points = Array.from({length: position.count}, (_, i) => new Vector3().fromBufferAttribute(position, i));
@@ -932,4 +945,105 @@ test("assembled packages occupy separate volumes and top-side lanes do not cross
             assert.ok(!crosses, "crossing traces " + i / 2 + " and " + j / 2);
         }
     }
+});
+
+test("fast pinch and low-rate samples ignore a noisy opening, estimates and a missing frame", () => {
+    for (const dt of [33, 100, 160]) {
+        const tracker = new HandIdentity();
+        const [control] = fixture();
+        let t = 0;
+        const feed = (ratio, estimated = false) => {
+            const hands = tracker.update({landmarks: ratio == null ? [] : [landmarks(.7, ratio)], estimated}, t, 1);
+            control.update(hands, t);
+            t += dt;
+            return hands[0]?.edge;
+        };
+        feed(.72); feed(.72); feed(.72);
+        feed(.12);
+        assert.equal(feed(.12), "pinch");
+        assert.equal(control.state, "grab_one");
+        feed(.78); feed(.21); feed(.34);
+        feed(.76, true);
+        assert.ok(control.markers[0].paused);
+        feed(.15);
+        assert.equal(control.state, "grab_one");
+        feed(null); feed(.12); feed(.12);
+        assert.equal(control.state, "grab_one");
+        feed(.75); feed(.76); feed(.78);
+        assert.equal(control.grab, null);
+    }
+});
+
+test("a missed pinch cannot latch later, and an unrelated hand cannot take over", () => {
+    const [control, physics] = fixture();
+    control.scene.hit = p => p.x < .4 ? "object" : null;
+    control.update([hand(1, .56, .5, "pinch")], 0);
+    control.update([hand(1, .34, .5)], 50);
+    assert.equal(control.grab, null);
+    const sample = (id, x, edge, side="left") => ({...hand(id,x,.5,edge), side});
+    control.update([sample(1, .32, "pinch")], 130);
+    const before = physics.current.position.clone();
+    control.update([sample(2, .32, null, "right")], 162);
+    control.update([sample(3, .76)], 196);
+    assert.equal(control.state, "tracking_lost");
+    control.update([sample(4, .35)], 233);
+    assert.deepEqual(control.grab.owners, [4]);
+    assert.ok(distance(before, physics.current.position) < 1e-8);
+    control.update([sample(4, .45)], 270);
+    assert.ok(physics.current.position.x > before.x + .9);
+    control.update([sample(4, .49, "release")], 900);
+    assert.equal(control.grab, null);
+    assert.equal(physics.released.velocity, undefined);
+});
+
+test("off-centre contact stays on the marker through rotation, depth, walls and a parked release", async t => {
+    const T = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const {LabScene} = await import("../js/magic/scene.mjs");
+    const physics = await createPhysics();
+    t.after(() => physics.dispose());
+    const item = physics.items[0];
+    const mesh = new T.Mesh(new T.BoxGeometry(...item.size));
+    mesh.position.copy(physics.pose(item).position);
+    mesh.userData.item = item;
+    mesh.updateMatrixWorld();
+    const scene = Object.assign(Object.create(LabScene.prototype), {
+        items: [item], meshes: [mesh], localContact: true,
+        camera: new T.PerspectiveCamera(42, 1.5, .1, 100), ray: new T.Raycaster(),
+        normal: new Vector3(0,0,1), plane: new T.Plane(),
+    });
+    scene.camera.position.set(0,2,10);
+    scene.camera.updateMatrixWorld();
+    const control = new GrabController(scene, physics);
+    const origin = scene.screenPoint(mesh.position.clone().add(new Vector3(.26,.13,.515)));
+    control.update([{...hand(1,origin.x,origin.y,"pinch"), palmSize:.18, orientation:new Quaternion()}], 0);
+    const anchor = control.grab.local.clone();
+    assert.ok(anchor.x > .25 && anchor.z > .51);
+    for (let i=1; i<=60; ++i) {
+        const x = .5 + .47 * Math.sin(i/8);
+        const orientation = new Quaternion().setFromAxisAngle(new Vector3(0,1,0), i/65);
+        control.update([{...hand(1,x,.45), orientation, palmSize:.18 + .025*Math.sin(i/12)}], i*33);
+        physics.step(1/30,i*33);
+        const pose = physics.pose(item);
+        const point = scene.screenPoint(anchor.clone().applyQuaternion(pose.rotation).add(pose.position));
+        const marker = control.markers[0].point;
+        assert.ok(Math.hypot(point.x-marker.x, point.y-marker.y) < 1e-8);
+        if (x > .4 && x < .6) assert.ok(Math.abs(x-marker.x)<1e-8);
+    }
+    const position = physics.pose(item).position;
+    control.update([], 2500);
+    for (let i=0;i<60;++i) physics.step(1/60);
+    assert.ok(distance(position,physics.pose(item).position)<1e-5);
+    physics.grab(item,true);
+    physics.release();
+    for (let i=0;i<25;++i) physics.step(1/60);
+    assert.ok(physics.pose(item).position.y < position.y);
+});
+
+test("ending two-hand inspection continues orbit without selecting a second time", () => {
+    const g = new InspectionGesture();
+    const step = (time, ...hands) => g.update(hands,time,1,10);
+    step(0, hand(1,.3,.4,"pinch"));
+    step(40, hand(1,.3,.4), hand(2,.7,.4,"pinch"));
+    assert.equal(step(80, hand(1,.32,.4),hand(2,.7,.4,"release")), null);
+    assert.equal(step(145, hand(1,.38,.4)).type,"rotate");
 });

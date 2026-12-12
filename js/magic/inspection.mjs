@@ -100,7 +100,8 @@ export class Inspection {
     show() {
         const b = this.bench;
         // Keep the exterior thin and expand component heights in close-up views.
-        b.root.scale.y = !this.level || this.level === b.tray ? 0.31 : 1;
+        const exterior = !this.level || this.level === b.tray;
+        b.root.scale.set(1, exterior ? .246 : 1, exterior ? .92 : 1);
         b.screen.scale.y = 1 / b.root.scale.y;
         b.root.position.y = this.level === b.laminate ? 1.25 : 0;
         const visible = object => !this.level || b.inBranch(object.userData.inspectionOwner, this.level);
@@ -130,7 +131,7 @@ export class Inspection {
         b.parts.forEach((p,i) => p.node.position.copy(current[i]));
         b.root.updateWorldMatrix(true,true);
         this.bounds = bounds;
-        this.chassis = !this.level || this.level === b.tray;
+        this.chassis = exterior;
         if (!this.chassis) this.opening = 1;
         this.frame();
         this.hover = this.lit = undefined;
@@ -157,7 +158,9 @@ export class Inspection {
             const pos = part.node.position.copy(part.home);
             if (part.parent !== b.tray) continue;
             if (part.id === "deck" || part.id === "display") {
-                pos.addScaledVector(part.offset, phase(0, 0.47));
+                // Lift the lip above the sockets before moving sideways.
+                pos.y += .72 * (phase(0, .12) - phase(.42, .54));
+                pos.addScaledVector(part.offset, phase(.12, .42));
             } else {
                 const lift = part.id === "cooler" ? phase(0.47, 0.71) : phase(0.71, 0.93);
                 pos.y += part.offset.y * lift;
@@ -172,7 +175,7 @@ export class Inspection {
             if (!this.level) {
                 for (const mesh of this.visuals) {
                     const owner = mesh.userData.inspectionOwner;
-                    if (b.inBranch(owner, b.board) || b.inBranch(owner, b.battery) || b.inBranch(owner, b.cooler))
+                    if ((b.inBranch(owner, b.board) && !owner.id.startsWith("io")) || b.inBranch(owner, b.battery) || b.inBranch(owner, b.cooler))
                         mesh.visible = false;
                 }
                 this.targets = this.targets.filter(mesh => mesh.visible);
@@ -184,7 +187,9 @@ export class Inspection {
     frame() {
         const scene = this.scene;
         // Fit from a repeatable angle even after an orbit, including portrait viewports.
-        const direction = this.level && this.level.id !== "display"
+        const stacked = this.level && /^(cpu|ram|dram[0-9]+|ssd|nand|battery|laminate)$/.test(this.level.id);
+        const direction = stacked ? new Vector3(1, 2.65, 8)
+            : this.level && this.level.id !== "display"
             ? new Vector3(0.75, 9, 5.6)
             : new Vector3(4.2, 4.1, 8.6);
         direction.normalize();
@@ -192,7 +197,7 @@ export class Inspection {
         const up = new Vector3().crossVectors(direction,right);
         const center = this.bounds.getCenter(new Vector3());
         const halfHeight = Math.tan(scene.camera.fov * Math.PI / 360);
-        const margin = scene.camera.aspect < 0.8 ? 1.13 : scene.height < 500 ? 1.62 : 1.36;
+        const margin = scene.camera.aspect < 0.8 ? 1.13 : scene.height < 500 ? 1.9 : stacked ? 1.59 : 1.49;
         let distance = 0.45;
         for (const x of [this.bounds.min.x,this.bounds.max.x])
             for (const y of [this.bounds.min.y,this.bounds.max.y])
