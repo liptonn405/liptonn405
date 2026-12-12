@@ -88,6 +88,8 @@ export class Workbench {
         this.assemblyStep = 0;
         this.powered = false;
         this.layout(1);
+        // Nested packages travel with their parent during guided assembly.
+        for (const {p, pos} of this.animation) if (!this.assemblyOrder.includes(p)) pos.copy(p.home);
         if (smart) this.frameLayout();
     }
     get nextPart() {
@@ -151,6 +153,7 @@ export class Workbench {
             const hits = ray.intersectObjects(this.pickables, false);
             return hits.find(
                 (h) =>
+                    h.object.visible &&
                     (!this.inspectState || this.inBranch(h.object.userData.pick, this.selected)) &&
                     !(this.tool === "xray" && h.object.userData.pick === this.lid),
             )?.object.userData.pick;
@@ -267,7 +270,7 @@ export class Workbench {
         const previous = this.animation.map(({ p }) => p.node.position.clone());
         this.animation.forEach(({ p, pos }) => p.node.position.copy(pos));
         this.tray.node.updateWorldMatrix(true, true);
-        const box = new T.Box3().setFromObject(this.tray.node);
+        const box = new T.Box3().setFromObject(this.board.node);
         this.animation.forEach(({ p }, i) => p.node.position.copy(previous[i]));
         this.tray.node.updateWorldMatrix(true, true);
         this.scene.fitBounds(box, 1.32);
@@ -293,7 +296,14 @@ export class Workbench {
             )
                 moving = true;
         }
-        if (!moving) this.animation = null;
+        if (!moving) {
+            for (const {p, pos} of this.animation) {
+                p.node.position.copy(pos);
+                p.node.quaternion.identity();
+                p.node.scale.setScalar(1);
+            }
+            this.animation = null;
+        }
         this.dirty();
     }
     inspect(smart) {
@@ -308,7 +318,12 @@ export class Workbench {
         if (smart) {
             this.scene.fitBounds(new T.Box3().setFromObject(part.node), 1.65);
         }
-        for (const mesh of this.pickables) mesh.visible = this.inBranch(mesh.userData.pick, part);
+        this.inspectState.visibility = new Map();
+        this.tray.node.traverse(mesh => {
+            if (!mesh.geometry) return;
+            this.inspectState.visibility.set(mesh, mesh.visible);
+            mesh.visible = mesh.visible && this.inBranch(mesh.userData.pick ?? mesh.userData.inspectionOwner, part);
+        });
         this.portal.visible = true;
         this.portal.position.copy(center);
         this.portal.position.y -= 0.12;
@@ -318,7 +333,7 @@ export class Workbench {
         const session = this.inspectState;
         if (!session) return;
         this.inspectState = null;
-        for (const mesh of this.pickables) mesh.visible = true;
+        for (const [mesh, visible] of session.visibility) mesh.visible = visible;
         this.restore(session.state);
         this.undoStack.length = Math.min(this.undoStack.length, this.inspectUndoDepth);
         this.scene.viewGoal = { focus: session.focus, position: session.pos };
@@ -408,9 +423,11 @@ export class Workbench {
         }
         for (const p of this.parts) {
             const m = p.body.material;
-            m.transparent =
-                (xray && [this.lid, this.tray, this.board].includes(p)) ||
-                Boolean(this.inspectState && !this.inBranch(p, this.selected));
+            const transparent = xray && (p === this.lid || p === this.board || p === this.laminate);
+            if (m.transparent !== transparent) {
+                m.transparent = transparent;
+                m.needsUpdate = true;
+            }
             m.opacity = m.transparent ? 0.15 : 1;
             m.depthWrite = !m.transparent;
             m.color.copy(p.original);
@@ -432,12 +449,17 @@ export class Workbench {
             );
         }
         this.layers.forEach((layer, i) => {
-            layer.position.y = xray ? -0.22 - i * 0.24 : -0.071 - i * 0.028;
+            layer.position.y = xray ? -0.22 - i * 0.24 : 0;
             layer.visible =
-                (!this.inspectState || this.inBranch(this.board, this.selected)) &&
+                (!this.inspectState || this.inBranch(layer.userData.pick, this.selected)) &&
                 (!xray || !this.layer || this.layer === "all" || this.layer === String(i));
+            const artwork = layer.userData.artwork;
+            if (artwork) {
+                artwork.position.y = layer.position.y - 0.042;
+                artwork.visible = layer.visible;
+            }
         });
-        if (signals && this.running) this.phase = (this.phase + elapsed * 0.64) % 1;
+        if (signals && this.running && this.effects) this.phase = (this.phase + elapsed * 0.64) % 1;
         for (const { target, line, dot } of this.routes) {
             line.visible = dot.visible = signals && (this.route === "all" || this.route === target.id);
             if (!line.visible) continue;
@@ -460,7 +482,7 @@ export class Workbench {
                 this.selected === this.cpu || this.selected === target || this.selected === this.board ? 1 : 0.35;
             line.material.transparent = true;
         }
-        if (this.cooling && (thermal || this.repair === "passed" || this.powered))
+        if (this.effects && this.cooling && (thermal || this.repair === "passed" || this.powered))
             this.rotor.rotation.y += elapsed * 8;
         if (thermal || signals || this.held || this.repair === "passed" || this.powered)
             this.scene.contentDirty = true;

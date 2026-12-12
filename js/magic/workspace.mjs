@@ -1,4 +1,5 @@
-import { GestureIntent } from "./intent.mjs";
+import { Inspection } from "./inspection.mjs";
+import { GestureIntent, InspectionGesture } from "./intent.mjs";
 import { GrabController } from "./grab.mjs";
 import { Workbench } from "./workbench.mjs";
 import { InputProfile } from "./profile.mjs";
@@ -19,7 +20,7 @@ const titles = {
     measure: "Измерение",
 };
 const instructions = {
-    explode: "Две руки на устройстве или ползунок меняют расстояние между деталями.",
+    explode: "Ползунок меняет расстояние между деталями.",
     assemble: "Подведи модуль к его контуру и отпусти. Для мыши доступна сборка устройства целиком.",
     thermal: "Цвет показывает расчётную температуру при заданной нагрузке.",
     signals: "Импульсы показывают условные связи компонентов.",
@@ -48,14 +49,20 @@ export class Workspace {
         this.profile = new InputProfile(document.querySelector("main.lab").dataset.profile, storage);
         this.intent = new GestureIntent();
         this.bench = new Workbench(scene, notice);
+        this.inspection = new Inspection(this.bench);
+        this.handView = new InspectionGesture();
+        this.guided = true;
         this.physical = new GrabController(scene, physics);
         const projection = Object.create(scene);
         projection.hit = (point) => this.bench.hit(point);
         projection.near = (point, item) => this.bench.hit(point) === item;
         this.engineer = new GrabController(projection, this.bench);
-        this.reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const motion = matchMedia("(prefers-reduced-motion: reduce)");
+        this.reducedMotion = motion.matches;
+        on(motion, "change", () => { this.reducedMotion = motion.matches; });
         this.engineering = true;
         this.sceneMode(true);
+        this.scene.stepView(5000);
         this.prefs = [...document.querySelectorAll("[data-pref]")];
         this.syncPrefs();
         for (const el of this.prefs)
@@ -68,8 +75,13 @@ export class Workspace {
             });
         on($("lab-mode"), "change", () => {
             this.cancel();
+            if (!this.guided) this.choose("move");
             this.sceneMode($("lab-mode").value === "engineering");
+            this.stage.focus({preventScroll: true});
         });
+        on($("open-part"), "click", () => this.navigate("open"));
+        on($("step-back"), "click", () => this.navigate("back"));
+        on($("part-choice"), "change", e => this.selectPart(this.inspection.choices.find(p => p.id === e.target.value)));
         on($("tools"), "click", () => (this.menu ? this.closeMenu() : this.openMenu({ x: 0.5, y: 0.38 })));
         on($("tool-menu"), "click", (event) => {
             const tool = event.target.closest("[data-tool]")?.dataset.tool;
@@ -79,17 +91,22 @@ export class Workspace {
         on($("undo"), "click", () => this.undo());
         on($("view-reset"), "click", () => {
             this.cancel();
-            scene.resetView(this.engineering);
+            if (this.engineering && this.guided) this.inspection.frame();
+            else scene.resetView(this.engineering);
         });
         on($("help"), "click", () => {
             $("tutorial").hidden = !$("tutorial").hidden;
+            $("help").setAttribute("aria-expanded", String(!$("tutorial").hidden));
+            if (!$("tutorial").hidden) $("dismiss-help").focus();
         });
         on($("dismiss-help"), "click", () => {
             $("tutorial").hidden = true;
+            $("help").setAttribute("aria-expanded", "false");
+            $("help").focus();
             this.profile.value.trained = true;
             this.profile.save();
         });
-        $("tutorial").hidden = this.profile.value.trained;
+        $("tutorial").hidden = true;
         on($("forget"), "click", () => {
             this.cancel();
             this.profile.reset();
@@ -171,6 +188,11 @@ export class Workspace {
         on(this.stage, "wheel", (e) => {
             if (e.target.closest("aside,button,select,input")) return;
             e.preventDefault();
+            if (this.engineering && this.guided) {
+                const distance = (scene.viewGoal?.position ?? scene.camera.position).distanceTo(scene.focus);
+                this.inspection.zoom(distance * Math.exp(clamp(e.deltaY,-150,150)*0.002));
+                return;
+            }
             const grab = this.control.grab;
             if (grab) {
                 if (grab.owners.includes("mouse")) {
@@ -196,11 +218,41 @@ export class Workspace {
             scene.frameView(scene.focus, clamp(dist * Math.exp(clamp(e.deltaY, -150, 150) * 0.002), 2.1, 29));
         });
         on(document, "keydown", (e) => {
+            if (e.target === this.stage && this.engineering && this.guided) {
+                if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                    e.preventDefault();
+                    this.scene.queueOrbit(0, e.key === "ArrowUp" ? 0.05 : -0.05);
+                    return;
+                }
+                if (e.shiftKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+                    e.preventDefault();
+                    this.scene.queueOrbit(e.key === "ArrowRight" ? 0.05 : -0.05, 0);
+                    return;
+                }
+                const choices = this.inspection.choices;
+                const delta = {ArrowRight:1, ArrowLeft:-1}[e.key];
+                if (delta) {
+                    e.preventDefault();
+                    const index = choices.indexOf(this.inspection.selection);
+                    const start = index < 0 && delta < 0 ? 0 : index;
+                    this.control.hover = null;
+                    this.selectPart(choices[(start + delta + choices.length) % choices.length]);
+                    return;
+                }
+                if (e.key === "Enter") { e.preventDefault(); this.navigate("open"); return; }
+                if (["+", "=", "-"].includes(e.key)) {
+                    e.preventDefault();
+                    this.inspection.zoom(scene.camera.position.distanceTo(scene.focus)*(e.key === "-" ? 1.2 : 1/1.2));
+                    return;
+                }
+                if (e.key.toLowerCase() === "r") { e.preventDefault(); $("lab-reset").click(); return; }
+            }
             if (e.key === "Escape") {
                 e.preventDefault();
-                this.back();
+                if (!$("tutorial").hidden) $("dismiss-help").click();
+                else this.back();
             }
-            if (e.key.toLowerCase() === "z" && (e.ctrlKey || e.metaKey) && this.engineering) {
+            if (!this.guided && e.key.toLowerCase() === "z" && (e.ctrlKey || e.metaKey) && this.engineering) {
                 e.preventDefault();
                 this.undo();
             }
@@ -225,7 +277,79 @@ export class Workspace {
         $("tools").hidden = $("undo").hidden = !engineering;
         $("part-label").hidden = true;
         this.scene.resetView(engineering);
+        this.scene.guides.forEach(o => o.visible = !engineering);
+        this.scene.floor.material = engineering ? this.scene.shadowSurface : this.scene.floorSurface;
+        this.scene.world.fog.density = engineering ? 0.012 : 0.038;
+        if (engineering && this.guided) this.inspection.show();
+        this.refreshNavigation();
         this.hud();
+    }
+    selectPart(part) {
+        this.inspection.selection = part ?? null;
+        this.inspection.highlight(this.control.hover);
+        this.refreshNavigation();
+    }
+    navigate(action) {
+        this.cancel();
+        this.inspection[action]();
+        this.stage.focus({preventScroll: true});
+        this.refreshNavigation();
+    }
+    refreshNavigation() {
+        const view = this.inspection;
+        const active = this.engineering && this.guided;
+        $("navigation").hidden = !active;
+        $("tools").hidden = !this.engineering || (this.guided && view.level !== this.bench.board);
+        $("undo").hidden = !this.engineering || this.guided;
+        $("part-label").hidden = true;
+        if (!active) return;
+        $("scene-title").textContent = view.level === this.bench.tray ? "Корпус" : view.level?.name ?? "Ноутбук";
+        $("open-part").hidden = !view.canOpen;
+        $("open-part").textContent = !view.level ? "Разобрать ноутбук" : view.target === this.bench.board ? "Изучить плату" : "Развести слои";
+        $("step-back").hidden = !view.level;
+        $("step-back").textContent = view.level === this.bench.tray ? "Собрать" : "← Назад";
+        const choice = $("part-choice");
+        choice.hidden = !view.level;
+        choice.replaceChildren(new Option("Выбрать деталь", ""), ...view.choices.map(p => new Option(view.title(p), p.id)));
+        choice.value = view.selection?.id ?? "";
+        $("selection-info").textContent = view.selection ? view.title(view.selection) + " · " +
+            (view.level ? view.selection.info : "Корпус, охлаждение и системная плата.") : "";
+    }
+    guidedInput(hands,time,fromCamera) {
+        const view = this.inspection, control = this.control;
+        const edge = hands.find(h => h.edge === "pinch");
+        const point = (edge ?? hands[0])?.point;
+        const button = fromCamera && point && this.handElement(point)?.closest("#navigation button, #navigation select");
+        if (this.handButton !== (button || null)) {
+            this.handButton?.classList.remove("aimed");
+            this.handButton = button || null;
+            this.handButton?.classList.add("aimed");
+        }
+        if (button && !this.handView.drag && !this.handView.pair && hands.filter(h => h.closed).length < 2) {
+            if (edge) {
+                if (button.tagName === "SELECT") {
+                    const items = view.choices;
+                    this.selectPart(items[(items.indexOf(view.selection)+1)%items.length]);
+                } else button.click();
+            }
+            control.hover = null;
+        } else {
+            const gesture = this.handView.update(hands,time,this.scene.camera.aspect,this.scene.camera.position.distanceTo(this.scene.focus));
+            if (gesture?.type === "select") {
+                const part = view.hit(gesture.point);
+                if (part || !fromCamera) this.selectPart(part);
+                if (part && fromCamera) this.profile.confirm(edge);
+            }
+            if (gesture?.type === "rotate") this.scene.queueOrbit(gesture.dx,gesture.dy);
+            if (gesture?.type === "zoom") view.zoom(gesture.distance);
+            control.hover = point && !this.handView.drag && !this.handView.pair ? view.hit(point) : null;
+        }
+        view.highlight(control.hover);
+        control.markers = fromCamera ? hands.map(h => ({...h,holding:h.closed})) : [];
+        if (this.handView.lostAt != null) control.state = "tracking_lost";
+        else if (this.handView.pair) control.state = "grab_two";
+        else if (this.handView.drag?.active) control.state = "orbit";
+        else control.state = control.hover ? "hover" : "idle";
     }
     diagnose() {
         const b = this.bench;
@@ -245,23 +369,28 @@ export class Workspace {
     cancel() {
         if (this.mouseTurn) this.bench.release();
         this.scene.stopOrbit();
+        this.handView.reset();
+        if (this.guided && this.engineering) this.inspection.highlight(null);
+        this.handButton?.classList.remove("aimed");
+        this.handButton = null;
         this.control.cancel();
         this.orbit = null;
         this.intent.reset();
-        this.spreadGesture = null;
         this.mouseTurn = null;
         this.closeMenu();
     }
     undo() {
         this.cancel();
         this.bench.undo();
-        this.hud();
+        if (this.bench.tool === "move") this.choose("move");
+        else this.hud();
     }
     back() {
         if (this.menu) {
             this.closeMenu();
             return;
         }
+        if (this.engineering && this.guided) { this.navigate("back"); return; }
         if (this.control.grab && this.engineering) {
             this.undo();
             return;
@@ -271,7 +400,25 @@ export class Workspace {
     }
     choose(tool, branch = null) {
         this.cancel();
+        if (this.guided && tool !== "move") {
+            this.guided = false;
+            this.bench.selected = this.inspection.selection ?? this.bench.board;
+            this.bench.layout(0,false);
+            this.bench.hover = null;
+            this.bench.opening = 0;
+        }
+        if (this.bench.tool !== "move") this.notice("");
         this.bench.setTool(tool, this.profile.value.smart, branch);
+        if (tool === "move") {
+            this.guided = true;
+            const b = this.bench;
+            b.repair = b.assemblyStep = b.hover = null;
+            b.powered = b.success.visible = false;
+            b.undoStack.length = 0;
+            b.tick(0);
+            this.inspection.show();
+        }
+        this.refreshNavigation();
         this.intent.cooldown(performance.now());
         this.hud();
     }
@@ -377,7 +524,7 @@ export class Workspace {
             p = this.profile;
         if (fromCamera) {
             hands = hands
-                .filter((h) => h.reliable)
+                .filter((h) => h.reliable && !h.estimated)
                 .map((h) => {
                     if (p.samples) p.sample(h);
                     return { ...h, point: p.map(h.point) };
@@ -393,7 +540,11 @@ export class Workspace {
             c.update([], time);
             return;
         }
-        if (h && fromCamera && !c.grab && !this.orbit && !this.spreadGesture && this.consumeUI(h, time)) {
+        if (this.engineering && this.guided && !this.menu) {
+            this.guidedInput(hands,time,fromCamera);
+            return;
+        }
+        if (h && fromCamera && !c.grab && !this.orbit && this.consumeUI(h, time)) {
             c.update(
                 hands.map((a) => ({ ...a, edge: null })),
                 time,
@@ -437,12 +588,12 @@ export class Workspace {
             }
         }
         const hit =
-            h?.edge === "pinch" && !c.grab && !this.spreadGesture
+            h?.edge === "pinch" && !c.grab
                 ? this.engineering
                     ? b.hit(h.point)
                     : this.scene.hit(h.point)
                 : null;
-        if (h && !c.grab && !this.spreadGesture && h.edge === "pinch") {
+        if (h && !c.grab && h.edge === "pinch") {
             this.intent.reset();
             if (this.engineering && b.tool === "measure") {
                 b.measure(h.point);
@@ -457,7 +608,7 @@ export class Workspace {
             this.scene.stopOrbit();
             p.confirm(h);
         }
-        if (this.engineering && !c.grab && !this.spreadGesture && fromCamera) {
+        if (this.engineering && !c.grab && fromCamera) {
             const command = this.intent.neutral(h, time, b.tool !== "move");
             if (command === "menu") {
                 this.openMenu(h.point);
@@ -466,41 +617,6 @@ export class Workspace {
             if (command === "back") {
                 this.back();
                 return;
-            }
-        }
-        // In layout mode both hands address the assembly instead of scaling a single module.
-        if (this.engineering && b.tool === "explode" && (this.spreadGesture || c.grab)) {
-            if (!this.spreadGesture) {
-                const first = hands.find((a) => c.grab.owners.includes(a.id));
-                const second = hands.find((a) => a.edge === "pinch" && a.id !== first?.id && b.hit(a.point));
-                if (first?.closed && second) {
-                    this.spreadGesture = {
-                        part: c.grab.item,
-                        ids: [first.id, second.id],
-                        span: distance(first.point, second.point),
-                        opening: b.opening,
-                    };
-                    c.cancel();
-                    b.record();
-                }
-            }
-            if (this.spreadGesture) {
-                const pair = this.spreadGesture.ids.map((id) => hands.find((a) => a.id === id));
-                if (pair.every((a) => a?.closed)) {
-                    b.layout(
-                        this.spreadGesture.opening +
-                            (distance(pair[0].point, pair[1].point) - this.spreadGesture.span) * 2.5,
-                        false,
-                    );
-                    $("spread").value = Math.round(b.opening * 100);
-                    c.state = "layout";
-                    c.markers = pair.map((a) => ({ ...a, holding: true }));
-                    return;
-                }
-                const part = this.spreadGesture.part;
-                this.spreadGesture = null;
-                const remaining = pair.find((a) => a?.closed);
-                if (remaining && pair.some((a) => a?.edge === "release")) c.begin(part, remaining, time);
             }
         }
         const previous = c.grab,
@@ -554,14 +670,20 @@ export class Workspace {
         this.scene.effects = this.profile.value.effects && !this.reducedMotion;
         this.scene.stepView(this.reducedMotion ? 5000 : elapsed);
         if (!this.engineering) return;
-        this.bench.tick(elapsed);
+        if (this.guided) {
+            this.inspection.advance(elapsed, this.reducedMotion);
+        } else {
+            if (this.reducedMotion && this.bench.animation) this.bench.advanceLayout(1);
+            this.bench.tick(elapsed);
+        }
         const label = $("part-label"),
             b = this.bench,
-            part = b.held || b.hover || (b.tool === "inspect" ? b.selected : null);
+            part = this.guided ? this.control.hover ?? this.inspection.selection :
+                b.held || b.hover || (b.tool === "inspect" ? b.selected : null);
         label.hidden = !part || this.menu;
         if (!label.hidden) {
-            const q = part.node.getWorldPosition(this.labelPosition).project(this.scene.camera);
-            const txt = part.name + (b.tool === "thermal" ? " · " + Math.round(part.temp) + "°" : "");
+            const q = part.body.getWorldPosition(this.labelPosition).project(this.scene.camera);
+            const txt = (this.guided ? this.inspection.title(part) : part.name) + (b.tool === "thermal" ? " · " + Math.round(part.temp) + "°" : "");
             if (label.textContent !== txt) label.textContent = txt;
             label.style.left =
                 clamp((q.x * 0.5 + 0.5) * this.scene.width + 13, 4, this.scene.width - label.offsetWidth - 5) +

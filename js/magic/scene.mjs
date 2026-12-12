@@ -54,6 +54,9 @@ export class LabScene {
             new THREE.MeshStandardMaterial({ color: 0x162431, roughness: 0.92 }));
         floor.rotation.x = -Math.PI / 2;
         floor.receiveShadow = true;
+        this.floor = floor;
+        this.floorSurface = floor.material;
+        this.shadowSurface = new THREE.ShadowMaterial({opacity: 0.28});
         this.world.add(floor);
         const grid = new THREE.GridHelper(34, 34, 0x476879, 0x344956);
         grid.position.y = 0.004;
@@ -67,6 +70,7 @@ export class LabScene {
             new THREE.LineBasicMaterial({ color: 0x48768d, transparent: true, opacity: 0.8 }),
         );
         this.world.add(border);
+        this.guides = [grid, border];
 
         this.world.add(new THREE.HemisphereLight(0xc0ebe5, 0x414653, 2.0));
         const key = new THREE.DirectionalLight(0xf6fff6, 3.4);
@@ -80,6 +84,9 @@ export class LabScene {
         const rim = new THREE.DirectionalLight(0x67afbf, 1.3);
         rim.position.set(5, 5, -5);
         this.world.add(rim);
+        const fill = new THREE.DirectionalLight(0xbadfff, 1.4);
+        fill.position.set(3, 4, 7);
+        this.world.add(fill);
 
         this.resize();
     }
@@ -306,6 +313,8 @@ export class LabScene {
             node.material?.dispose();
             node.shadow?.dispose();
         });
+        this.shadowSurface.dispose();
+        this.floorSurface.dispose();
         this.renderer.dispose();
         this.renderer.forceContextLoss();
     }

@@ -52,6 +52,7 @@ export class Pinch {
     pending = null;
 
     update(ratio, time, close = INTENT.defaultPinch) {
+        if (this.pending && time - this.pending.last > INTENT.poseHoldMs) this.pending = null;
         const next = this.state === "open" && ratio < close ? "closed"
             : this.state !== "open" && ratio > close + INTENT.pinchHysteresis ? "open" : null;
         if (!next) {
@@ -59,9 +60,10 @@ export class Pinch {
             return null;
         }
         if (this.pending?.next !== next) {
-            this.pending = { next, time };
+            this.pending = { next, time, last: time };
             return null;
         }
+        this.pending.last = time;
         if (time - this.pending.time < INTENT.pinchConfirmMs) return null;
         const previous = this.state;
         this.state = next;
@@ -182,7 +184,7 @@ export class HandIdentity {
             if (sample.handedness === track.sideCandidate) track.sideVotes++;
             else { track.sideVotes = 1; track.sideCandidate = sample.handedness; }
             if (sample.handedness && (!track.handedness || track.sideVotes >= 5)) track.handedness = sample.handedness;
-            const returning = track.missingSince != null;
+            const returning = track.missingSince != null || time - track.seen > INTENT.poseHoldMs;
             if (returning) track.pinch.pending = null;
             track.missingSince = null;
             track.seen = time;
@@ -191,7 +193,8 @@ export class HandIdentity {
             const palmArea=Math.abs((sample.points[5].x-sample.points[17].x)*(sample.points[9].y-sample.points[0].y)
                 -(sample.points[5].y-sample.points[17].y)*(sample.points[9].x-sample.points[0].x))*aspect;
             const foreshortened=palmArea/(sample.spread*sample.spread)<.15;
-            const reliable = !track.tipCandidate && !returning && ![4,8].some(i => recovered.has(i));
+            const reliable = !foreshortened && !track.tipCandidate && !returning &&
+                ![0, 4, 5, 8, 9, 17].some(i => recovered.has(i));
             const oriented = palmOrientation(sample.world);
             const pose = sample.pose;
             const palmWorld = sample.world;
@@ -203,10 +206,10 @@ export class HandIdentity {
                 if (span > 0.015 && tips > 0.0001) ratio = tips / span;
             }
             let edge = null;
-            if (reliable && !foreshortened) edge = track.pinch.update(ratio, time, this.profile?.pinch);
+            if (reliable) edge = track.pinch.update(ratio, time, this.profile?.pinch);
             else track.pinch.pending = null;
             const closed = track.pinch.state === "closed";
-            return { id: track.id, point: track.tip, edge, closed, pending:track.pinch.pending ? clamp((time-track.pinch.pending.time)/60,0,1) : 0, landmarks, recovered, unseen:track.filter.unseen, reliable, pose:foreshortened || recovered.size ? "neutral" : pose, ratio,
+            return { id: track.id, point: track.tip, edge, closed, pending:track.pinch.pending ? clamp((time-track.pinch.pending.time)/INTENT.pinchConfirmMs,0,1) : 0, landmarks, recovered, unseen:track.filter.unseen, reliable, pose:foreshortened || recovered.size ? "neutral" : pose, ratio,
                 side: track.handedness === "Left" ? "right" : track.handedness === "Right" ? "left" : null,
                 orientation: closed && reliable ? track.filter.rotation(oriented, dt) : null,
                 palmSize: sample.palmSize === null || foreshortened ? null : track.palmSize };

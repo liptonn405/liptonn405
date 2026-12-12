@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Quaternion, Vector3 } from "../js/magic/vendor/three/build/three.module.min.js";
 import { HandIdentity, Pinch, palmOrientation, pointerToScreen, toNdc } from "../js/magic/gestures.mjs";
+import { InspectionGesture } from "../js/magic/intent.mjs";
+import { Inspection } from "../js/magic/inspection.mjs";
 import { GrabController } from "../js/magic/grab.mjs";
 import { apparentPalmSize, depthOffset, twoHandScale } from "../js/magic/depth.mjs";
 import { MarkerInterpolation } from "../js/magic/diagnostics.mjs";
@@ -765,4 +767,169 @@ test("120 synthetic frames of an open hand including six edge-on intervals produ
         if (h.edge === "pinch") pinches++;
     }
     assert.equal(pinches, 0);
+});
+
+test("a stale pending pinch and a foreshortened palm cannot select a part", () => {
+    const pinch = new Pinch();
+    pinch.update(0.8, 0);
+    pinch.update(0.8, 70);
+    pinch.update(0.1, 100);
+    assert.equal(pinch.update(0.1, 360), null);
+    assert.equal(pinch.update(0.1, 430), "pinch");
+
+    const tracker = new HandIdentity();
+    const points = landmarks(0.4, 0.12);
+    points[5].x = points[17].x = 0.4;
+    const [sideways] = tracker.update({landmarks: [points]}, 0, 1);
+    assert.equal(sideways.reliable, false);
+    const gesture = new InspectionGesture();
+    for (const flags of [{estimated: true}, {reliable: false}]) {
+        assert.equal(gesture.update([{...hand(1, 0.4, 0.5, "pinch"), ...flags}], 50, 1, 10), null);
+        assert.ok(!gesture.drag);
+    }
+});
+
+test("inspection preserves owners through jitter, a missing frame and reordered zoom samples", () => {
+    const gesture = new InspectionGesture();
+    const update = (time, ...hands) => gesture.update(hands, time, 1, 10);
+    const first = (x, edge) => hand(1, x, 0.45, edge);
+    const second = (x, edge) => hand(2, x, 0.45, edge);
+    assert.equal(update(0, first(0.25, "pinch")).type, "select");
+    assert.equal(update(60, first(0.255)), null);
+    assert.equal(update(90, first(0.32)).type, "rotate");
+    assert.equal(update(120), null);
+    assert.equal(update(180, first(0.50)), null);
+    assert.equal(update(250, first(0.52)).type, "rotate");
+    assert.equal(update(280, second(0.75, "pinch"), first(0.25)), null);
+    assert.equal(update(310, first(0.25), second(0.754)), null);
+    assert.equal(update(350, second(0.875), first(0.125)).distance, 10 / 1.5);
+    assert.equal(update(390, first(0.375), second(0.625)).distance, 20);
+    assert.equal(update(430, second(0.6)), null);
+    assert.equal(update(480, second(0.65), first(0.15)), null);
+    assert.equal(update(510, first(0.15), second(0.4)).distance, 20);
+    assert.equal(update(540), null);
+    assert.equal(update(990, second(0.4), first(0.15)), null);
+    assert.equal(gesture.pair, null);
+    assert.equal(update(1010, second(0.7)), null);
+});
+
+test("touch separates tap, drag, cancellation and a simultaneous pinch", () => {
+    const gesture = new InspectionGesture();
+    const touch = (id, x, edge) => ({...hand(id, x, 0.5, edge), pointer: true});
+    const update = (...hands) => gesture.update(hands, 50, 1, 5);
+    assert.equal(update(touch(1, 0.2, "pinch")), null);
+    assert.equal(update(touch(1, 0.2, "release")).type, "select");
+    update(touch(1, 0.2, "pinch"));
+    assert.equal(update(touch(1, 0.3)).type, "rotate");
+    assert.equal(update(touch(1, 0.3, "release")), null);
+    update(touch(1, 0.2, "pinch"));
+    gesture.reset();
+    assert.equal(update(touch(1, 0.2, "release")), null);
+    assert.equal(update(touch(1, 0.2, "pinch"), touch(2, 0.8, "pinch")), null);
+    assert.equal(update(touch(1, 0.3), touch(2, 0.7)).type, "zoom");
+    assert.equal(update(touch(1, 0.3, "release"), touch(2, 0.7)), null);
+    assert.equal(update(touch(2, 0.7, "release")), null);
+});
+
+test("laptop inspection isolates each assembly, restores the path and reassembles exactly", async t => {
+    const T = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const { Workbench } = await import("../js/magic/workbench.mjs");
+    const previous = globalThis.document;
+    globalThis.document = {createElement: () => ({getContext: () => ({fillText() {}})})};
+    t.after(() => {
+        if (previous) globalThis.document = previous;
+        else delete globalThis.document;
+    });
+    const scene = {
+        world: new T.Scene(), camera: new T.PerspectiveCamera(40, 1.5, 0.1, 100),
+        ray: new T.Raycaster(), height: 720,
+        frameView(center, distance, direction) {
+            this.camera.position.copy(center).addScaledVector(direction, distance);
+            this.camera.lookAt(center);
+            this.camera.updateMatrixWorld();
+        },
+    };
+    const bench = new Workbench(scene, () => {});
+    const view = new Inspection(bench);
+    const part = id => bench.parts.find(p => p.id === id);
+    const settle = () => {
+        view.advance(16, true);
+        bench.root.updateMatrixWorld(true);
+        assert.ok(Number.isFinite(view.fitDistance));
+        assert.ok(view.targets.length);
+    };
+    view.reset();
+    settle();
+    assert.equal(view.open(), true);
+    view.advance(220, false);
+    assert.ok(part("deck").node.position.x < 0);
+    assert.deepEqual(bench.board.node.position, bench.board.home);
+    settle();
+    assert.ok(part("battery").node.position.y - part("battery").size[1] / 2 > 1);
+    for (const path of [
+        ["pcb", "cpu", "die"], ["pcb", "ram", "dram0", "memory0"],
+        ["pcb", "ssd", "nand", "flash2"], ["pcb", "vrm", "coil0"],
+        ["pcb", "laminate", "copper1"], ["pcb", "fan", "rotor"],
+        ["cooler", "radiator"], ["battery", "bms"], ["deck", "keyboard"], ["display", "panel"],
+    ]) {
+        for (const id of path) {
+            const choice = part(id);
+            assert.ok(view.choices.includes(choice), id);
+            assert.ok(choice.info && view.title(choice));
+            assert.equal(view.owner(choice), choice);
+            view.selection = choice;
+            if (id === path.at(-1)) {
+                assert.equal(view.open(), false);
+                break;
+            }
+            assert.ok(view.open());
+            settle();
+            assert.equal(view.level, choice);
+            assert.ok(view.targets.every(mesh => bench.inBranch(mesh.userData.inspectionOwner, choice)));
+        }
+        for (const id of path.slice(0, -1).reverse()) {
+            assert.ok(view.back());
+            settle();
+            assert.equal(view.selection, part(id));
+        }
+    }
+    assert.ok(view.back());
+    settle();
+    assert.equal(view.back(), false);
+    assert.equal(view.level, null);
+    for (const p of bench.parts) assert.deepEqual(p.node.position, p.home);
+    assert.equal(view.hit({x: 0.5, y: 0.5}), bench.tray);
+});
+
+test("assembled packages occupy separate volumes and top-side lanes do not cross", async t => {
+    const { makeHardware } = await import("../js/magic/hardware.mjs");
+    const { Box3 } = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const previous = globalThis.document;
+    globalThis.document = {createElement: () => ({getContext: () => ({fillText() {}})})};
+    t.after(() => {
+        if (previous) globalThis.document = previous;
+        else delete globalThis.document;
+    });
+    const {root, parts, board} = makeHardware();
+    root.updateMatrixWorld(true);
+    const bounds = parts.map(p => new Box3().setFromObject(p.body));
+    for (let i = 0; i < parts.length; ++i) {
+        for (let j = i + 1; j < parts.length; ++j) {
+            const size = bounds[i].clone().intersect(bounds[j]).getSize(new Vector3());
+            assert.ok(Math.min(size.x, size.y, size.z) < 1e-5, parts[i].id + " overlaps " + parts[j].id);
+        }
+    }
+
+    const lines = board.node.children.find(mesh => mesh.isLineSegments);
+    const position = lines.geometry.attributes.position;
+    const points = Array.from({length: position.count}, (_, i) => new Vector3().fromBufferAttribute(position, i));
+    const side = (a, b, c) => (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+    for (let i = 0; i < points.length; i += 2) {
+        const a = points[i], b = points[i + 1];
+        for (let j = i + 2; j < points.length; j += 2) {
+            const c = points[j], d = points[j + 1];
+            const crosses = side(a, b, c) * side(a, b, d) < -1e-9 && side(c, d, a) * side(c, d, b) < -1e-9;
+            assert.ok(!crosses, "crossing traces " + i / 2 + " and " + j / 2);
+        }
+    }
 });
