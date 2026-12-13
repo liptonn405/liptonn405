@@ -11,14 +11,14 @@
     <script type="module" src="{{ url_for('main.asset', folder='js', filename='magic/lab.mjs') }}"></script>
 </head>
 <body class="lab-page">
-    <main class="lab" data-profile="{{ g.user.id }}">
+    <main class="lab" data-mode="engineering" data-profile="{{ g.user.id }}">
         <header class="lab-toolbar">
             <a href="{{ url_for('main.index') }}" aria-label="В портфолио" title="В портфолио">←</a>
             <select id="lab-mode" aria-label="Режим лаборатории">
                 <option value="physics">Песочница</option>
                 <option value="engineering" selected>Ноутбук</option>
             </select>
-            <button id="lab-start" disabled>Включить камеру</button>
+            <button id="lab-start" hidden disabled>Включить камеру</button>
             <button id="lab-stop" hidden>Выключить камеру</button>
             <button id="lab-reset" disabled title="Сбросить сцену" aria-label="Сбросить сцену">↺</button>
             <button id="help" aria-label="Управление и настройки" aria-controls="tutorial" aria-expanded="false">?</button>
@@ -38,10 +38,10 @@
                         <button id="tools" aria-expanded="false" aria-controls="tool-menu" hidden>Инструменты</button>
                     </div>
                 </div>
-                <div id="gesture-strip" aria-label="Жесты">
+                <div id="gesture-strip" data-mode-only="physics" hidden aria-label="Жесты">
                     <span><b aria-hidden="true">◎</b> <span id="aim-hint">Навести</span></span>
-                    <span><b aria-hidden="true">›‹</b> <span id="pinch-hint">Щипок · выбор</span></span>
-                    <span><b id="drag-icon" aria-hidden="true">⟳</b> <span id="drag-hint">Вести · поворот</span></span>
+                    <span><b aria-hidden="true">›‹</b> <span>Щипок · захват</span></span>
+                    <span><b aria-hidden="true">✥</b> <span>Вести · перенос</span></span>
                     <span><b aria-hidden="true">↔</b> Две руки · масштаб</span>
                 </div>
                 <span id="part-label" hidden></span>
@@ -87,18 +87,20 @@
             <h1>Telekinesis <span>Lab</span></h1>
             <p><strong id="scene-title"></strong> · <span id="scene-mode"></span></p>
             <p>Учебная модель со схематичными соединениями. Толщины увеличены для наглядности.</p>
-            <p>Наведи маркер на ноутбук, сомкни большой и указательный пальцы и потяни в сторону. Так же захватывай крышку и возвращай компоненты в контур. На плате потяни за чип вверх для учебного разреза. Щипок на пустом месте вращает вид. Ладонь на месте открывает инструменты, короткий широкий взмах открытой ладонью возвращает на уровень назад. Для разбора нажми кнопку под моделью. Подержи маркер на кнопке до заполнения кольца и сделай щипок. Так же переключаются режимы сверху. Для выбора из списка каждый щипок переходит к следующей детали.</p>
-            <p>Удерживай и веди, чтобы вращать сцену. Для масштаба сведи или разведи две зажатые руки, два пальца на экране или прокрути колесо.</p>
-            <p>В песочнице захват перемещает фигуру, поворот кисти вращает её. Отпусти в движении для броска. Вторая рука на той же фигуре меняет её размер.</p>
-            <p>На сцене ← → выбирают деталь, Enter раскрывает, + и − меняют масштаб, Esc возвращает назад, R собирает ноутбук. Вращение — Shift + ← → и ↑ ↓.</p>
+            <div data-mode-only="engineering">
+                <p>Нажми «Разобрать ноутбук» или перетащи корпус, чтобы перевернуть его. Перетаскивай детали мышью или пальцем и возвращай их в подсвеченные гнёзда.</p>
+                <p>Выбери деталь кликом или касанием, чтобы осмотреть её слои. Перетаскивание пустого пространства вращает сцену, колесо и два пальца меняют масштаб.</p>
+                <p>На сцене ← → выбирают деталь, Enter раскрывает, + и − меняют масштаб, Esc возвращает назад, R собирает ноутбук. Вращение — Shift + ← → и ↑ ↓.</p>
+            </div>
+            <p data-mode-only="physics" hidden>В песочнице щипок захватывает фигуру, поворот кисти вращает её. Отпусти в движении для броска. Вторая рука на той же фигуре меняет её размер. Мышь тоже поддерживается.</p>
             <button id="view-reset">Исходный ракурс</button>
-            <label><input id="lab-preview-toggle" type="checkbox"> Превью камеры</label>
-            <dl class="lab-readouts">
+            <label data-mode-only="physics" hidden><input id="lab-preview-toggle" type="checkbox"> Превью камеры</label>
+            <dl class="lab-readouts" data-mode-only="physics" hidden>
                 <div><dt>Камера</dt><dd id="lab-camera" data-state="idle">Выключена</dd></div>
                 <div><dt>Руки</dt><dd id="lab-hands">0 / 2</dd></div>
                 <div><dt>Жест</dt><dd id="lab-gesture">—</dd></div>
             </dl>
-            <details id="settings" class="lab-diagnostics"><summary>Настройки управления</summary>
+            <details data-mode-only="physics" hidden id="settings" class="lab-diagnostics"><summary>Настройки управления</summary>
                 <div class="settings-grid">
                     <label>Чувствительность <input data-pref="sensitivity" type="range" min="0.7" max="1.6" step=".05"></label>
                     <label>Стабильность <input data-pref="stability" type="range" min=".65" max="1.6" step=".05"></label>
@@ -116,8 +118,8 @@
                     <li><a href="https://download.intel.com/newsroom/kits/ml50/pdfs/Sand-to-Silicon_22nm-April2015.pdf">Intel · пример межсоединений</a></li>
                 </ul>
             </details>
-            <p id="lab-privacy">Кадры камеры обрабатываются на устройстве. Профиль управления хранится в этом браузере.</p>
-            <details class="lab-diagnostics" id="lab-diagnostics">
+            <p data-mode-only="physics" hidden id="lab-privacy">Кадры камеры обрабатываются на устройстве. Профиль управления хранится в этом браузере.</p>
+            <details class="lab-diagnostics" id="lab-diagnostics" data-mode-only="physics" hidden>
                 <summary>Диагностика</summary>
                 <dl>
                     <div><dt>Render FPS</dt><dd data-metric="render">—</dd></div>

@@ -154,19 +154,22 @@ test("a tracking worker takes the newest waiting frame as soon as its current re
     await ready;
     tracker.backend = "worker";
     tracker.lastTimestamp = -Infinity;
-    tracker.lastResult = performance.now();
+    tracker.enabled = true;
+    tracker.lastPublished = -Infinity;
     const sent = [];
     tracker.transferFrame = frame => {
-        tracker.busy = { frame };
+        tracker.busy = { frame, epoch:tracker.epoch, started:performance.now() };
         sent.push(frame);
     };
+    const origin = performance.now();
     tracker.schedule();
-    for (const [number, time] of [[1, 32], [2, 64], [3, 96]]) {
-        callback(time, { presentedFrames: number, captureTime: time - 5 });
+    for (const [number, delay] of [[1, 32], [2, 64], [3, 96]]) {
+        const time = origin + delay;
+        callback(time + 5, { presentedFrames:number, presentationTime:time, captureTime:time - 5 });
     }
-    assert.deepEqual(sent, [{ timestamp: 32, capturedAt: 27 }]);
-    worker.onmessage({ data: { type: "result", epoch: 0, result: { landmarks: [] }, inferenceMs: 42 } });
-    assert.deepEqual(sent, [{ timestamp: 32, capturedAt: 27 }, { timestamp: 96, capturedAt: 91 }]);
+    assert.deepEqual(sent, [{ timestamp: origin+32, capturedAt: origin+27 }]);
+    worker.onmessage({ data: { type: "result", epoch: 0, timestamp:origin+32, result: { landmarks: [] }, inferenceMs: 42 } });
+    assert.deepEqual(sent, [{ timestamp: origin+32, capturedAt: origin+27 }, { timestamp: origin+96, capturedAt: origin+91 }]);
 });
 
 test("one spurious fingertip result cannot jump ahead of a stationary palm", () => {
@@ -1080,4 +1083,46 @@ test("service grip ignores a quick touch and cancels a long pause without moving
     assert.equal(service.advance([],650).type,"cancel");
     assert.equal(service.grip,null);
     assert.equal(plate.node.rotation.x,0);
+});
+
+test("tracking drops old and out-of-order results and invalidates the session on stop", () => {
+    const frames = [];
+    const video = {pause() {}};
+    const tracker = new CameraTracking(video, () => {}, (_, timestamp) => frames.push(timestamp),
+        {tracking() {}, setDelegate() {}});
+    const now = performance.now();
+    const publish = (timestamp, capturedAt = timestamp) => tracker.publish({landmarks:[]}, {timestamp,capturedAt}, 25);
+    tracker.enabled = true;
+    tracker.lastPublished = -Infinity;
+    assert.equal(publish(now-200), false);
+    assert.equal(publish(now-20), true);
+    assert.equal(publish(now-30), false);
+    const epoch = tracker.epoch;
+    tracker.stop(false);
+    assert.ok(tracker.epoch > epoch);
+    assert.equal(publish(now), false);
+    assert.deepEqual(frames, [now-20]);
+});
+
+test("GPU worker failure invalidates pending video frames and restarts with CPU", async () => {
+    const tracker = new CameraTracking({}, () => {}, () => {}, {});
+    tracker.backend = "worker";
+    tracker.workerDelegate = "GPU";
+    const calls = [];
+    const oldWorker = {terminate: () => calls.push("terminated")};
+    tracker.worker = oldWorker;
+    tracker.busy = {epoch:0};
+    tracker.latestFrame = {timestamp:8};
+    tracker.startWorker = async (sequence, delegate) => {
+        assert.equal(sequence, tracker.sequence);
+        calls.push(delegate);
+        tracker.worker = {delegate};
+    };
+    tracker.schedule = () => calls.push("scheduled");
+    await tracker.workerFailed();
+    assert.deepEqual(calls, ["terminated","CPU","scheduled"]);
+    assert.equal(tracker.backend, "worker");
+    assert.equal(tracker.epoch, 1);
+    assert.equal(tracker.busy, null);
+    assert.equal(tracker.latestFrame, null);
 });

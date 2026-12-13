@@ -91,6 +91,7 @@ export class LabScene {
         serviceFill.position.set(-2,-6,3);
         this.world.add(serviceFill);
 
+        this.trackingGPU = this.supportsTrackingGPU();
         this.resize();
     }
 
@@ -103,18 +104,29 @@ export class LabScene {
         this.camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(halfY / this.viewDistance));
         this.camera.updateProjectionMatrix();
         this.renderer.setSize(this.width, this.height, false);
-        const ratio = this.renderer.getPixelRatio();
+        const ratio = Math.min(window.devicePixelRatio || 1,1.5);
         this.overlay.width = Math.round(this.width * ratio);
         this.overlay.height = Math.round(this.height * ratio);
         this.ink.setTransform(ratio, 0, 0, ratio, 0, 0);
         this.resized = true;
     }
 
+    get pixelRatioCap() {
+        const max = !this.trackingQuality ? 1.5 : this.trackingGPU ? 1 : .75;
+        return Math.min(window.devicePixelRatio || 1, max);
+    }
+
     setTrackingQuality(enabled) {
         this.trackingQuality = enabled;
-        const ratio = Math.min(window.devicePixelRatio || 1, enabled ? 1 : 1.5);
-        if (ratio === this.renderer.getPixelRatio()) return;
-        this.renderer.setPixelRatio(ratio);
+        // With a software WebGL renderer the shadow pass competes with the CPU
+        // worker. Keep the 2D cursor sharp and spend less CPU on the 3D scene.
+        const shadows = !enabled || this.trackingGPU;
+        if (this.renderer.shadowMap.enabled !== shadows) {
+            this.renderer.shadowMap.enabled = shadows;
+            this.shadowDirty = this.contentDirty = true;
+        }
+        if (this.pixelRatioCap === this.renderer.getPixelRatio()) return;
+        this.renderer.setPixelRatio(this.pixelRatioCap);
         this.resize();
     }
 
@@ -318,8 +330,8 @@ export class LabScene {
             this.hover = hover;
         }
         if (moved) this.shadowDirty = true;
-        const shadowInterval = this.trackingQuality ? 64 : 32;
-        const refreshShadow = this.shadowDirty && (this.resized || time - (this.lastShadow ?? -Infinity) >= shadowInterval);
+        const shadowInterval = this.trackingQuality ? 100 : 32;
+        const refreshShadow = this.renderer.shadowMap.enabled && this.shadowDirty && (this.resized || time - (this.lastShadow ?? -Infinity) >= shadowInterval);
         if (moved || selectionChanged || refreshShadow || this.contentDirty) {
             this.renderer.shadowMap.needsUpdate = refreshShadow;
             this.renderer.render(this.world, this.camera);

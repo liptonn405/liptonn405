@@ -159,9 +159,9 @@ async function mount() {
         message.textContent = text;
     }
 
-    function cancelInput() {
+    function cancelInput(closeMenu = false) {
         pointers.clear();
-        workspace.cancel();
+        workspace.cancel({closeMenu});
         interpolation.update([], performance.now());
         identity.clear();
         lastTracking = null;
@@ -173,10 +173,9 @@ async function mount() {
     }
 
     function updatePreview() {
-        preview.hidden = activeState !== "active";
+        preview.hidden = workspace.engineering || activeState !== "active";
         preview.dataset.visible = String(previewToggle.checked);
         preview.setAttribute("aria-hidden", String(!previewToggle.checked));
-        camera.setPreviewVisible(previewToggle.checked);
     }
 
     function setCamera(state, text) {
@@ -190,8 +189,8 @@ async function mount() {
         cameraLabel.textContent = cameraStates[state];
         start.disabled = state !== "idle" && state !== "error";
         stop.disabled = !start.disabled;
-        start.hidden = start.disabled;
-        stop.hidden = stop.disabled;
+        start.hidden = workspace.engineering || start.disabled;
+        stop.hidden = workspace.engineering || stop.disabled;
         if (state === "idle") text = "";
         scene.setTrackingQuality(state === "active");
         if (state !== "active") cancelInput();
@@ -201,12 +200,14 @@ async function mount() {
     }
 
     const camera = new CameraTracking(video, setCamera, (result, time) => {
+        if (workspace.engineering || activeState !== "active" || !camera.enabled) return;
         lastTracking = performance.now();
         waitingForTracking = false;
         if(!workspace.control.grab)identity.profile=workspace.profile.tuning();
         const hands = identity.update(result, time, video.videoWidth / video.videoHeight);
         showHandCount(hands.length);
         applyHands(hands, lastTracking, true);
+        if (workspace.engineering) return;
         if (previewToggle.checked && workspace.profile.value.skeleton) {
             for (const hand of hands) {
                 const previous = recentPoses.get(hand.id);
@@ -223,7 +224,7 @@ async function mount() {
         const grab=workspace.control;
         const detail = grab.hint || (hands.length || grab.state === "tracking_lost" ? "" : lastTracking-lastMeasured>3500 ? "Рук пока не видно. Проверь освещение или продолжи мышью после выключения камеры." : "Покажи ладонь перед камерой.");
         if(lastTracking>transientUntil && !workspace.profile.samples) setMessage(detail);
-    }, diagnostics, scene.supportsTrackingGPU());
+    }, diagnostics, scene.trackingGPU);
 
     function pointerHand(event, closed, edge = null) {
         const rect = stage.getBoundingClientRect();
@@ -249,6 +250,7 @@ async function mount() {
         if (event.target.closest(interactive) || camera.enabled || event.button !== 0 || pointers.size >= 2) return;
         if (workspace.menu) {
             workspace.closeMenu();
+            stage.focus({preventScroll:true});
             return;
         }
         stage.focus({ preventScroll: true });
@@ -289,14 +291,18 @@ async function mount() {
     on(stage, "pointercancel", event => {
         if (pointers.has(event.pointerId)) cancelInput();
     });
-    on(document.getElementById("lab-mode"), "change", cancelInput);
+    on(document.getElementById("lab-mode"), "change", () => {
+        if (workspace.engineering) camera.stop(false);
+        cancelInput(true);
+        setCamera("idle", "");
+    });
     on(window, "blur", () => {
         cancelInput();
     });
-    on(start, "click", () => camera.start());
+    on(start, "click", () => { if (!workspace.engineering) camera.start(); });
     on(stop, "click", () => camera.stop());
     on(reset, "click", () => {
-        cancelInput();
+        cancelInput(true);
         if (workspace.engineering) {
             workspace.choose("move");
             workspace.navigate("reset");
@@ -326,16 +332,13 @@ async function mount() {
         if (time > transientUntil && activeState === "idle") setMessage("");
         const grab=workspace.control;
         const trackingAge = lastTracking == null ? 0 : time - lastTracking;
-        if (trackingAge > TRACKING_STALL) {
+        if (!workspace.engineering && trackingAge > TRACKING_STALL) {
             cancelInput();
             setMessage("Распознавание ждёт новые кадры с камеры.");
-        } else if (trackingAge > 300 && !waitingForTracking) {
+        } else if (!workspace.engineering && trackingAge > 300 && !waitingForTracking) {
             waitingForTracking = true;
-            if (workspace.inspection.service.grip) applyHands([],time,true);
-            else {
-                grab.pauseTracking();
-                interpolation.update(grab.markers, time, true);
-            }
+            grab.pauseTracking();
+            interpolation.update(grab.markers, time, true);
             showHandCount(0);
         }
         if(activeState==="active" && previewToggle.checked && workspace.profile.value.skeleton){
@@ -372,7 +375,7 @@ async function mount() {
         const label = gestures[grab.state];
         if (gestureLabel.textContent !== label) gestureLabel.textContent = label;
         workspace.render(time,elapsed);
-        const markers = interpolation.frame(time);
+        const markers = workspace.engineering ? [] : interpolation.frame(time);
         if(time-statsAt>400){
             const p=workspace.profile;
             const leading=({left:"левая",right:"правая"})[p.leading] ?? "авто";
@@ -389,7 +392,7 @@ async function mount() {
             slow=elapsed>30 ? slow+elapsed : Math.max(0,slow-elapsed);
             fast=elapsed<20 ? fast+elapsed : 0;
             if(time-graphicsClock>2500 && (slow>1800 || fast>7500)){
-                const dpr=scene.renderer.getPixelRatio(),cap=Math.min(devicePixelRatio || 1,scene.trackingQuality ? 1 : 1.5);
+                const dpr=scene.renderer.getPixelRatio(),cap=scene.pixelRatioCap;
                 const next=slow>1800 ? Math.max(.65,dpr-.2) : Math.min(cap,dpr+.12);
                 if(next!==dpr){scene.renderer.setPixelRatio(next);scene.resize();}
                 slow=fast=0;graphicsClock=time;

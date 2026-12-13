@@ -331,3 +331,10 @@
     font-size: .85rem;
 }
 #tool-menu[data-list="true"] button[hidden] { display: none; }
+
+.lab[data-mode="engineering"] .lab-markers {
+    display: none;
+}
+.lab[data-mode="engineering"] #navigation {
+    bottom: max(1rem, env(safe-area-inset-bottom));
+}

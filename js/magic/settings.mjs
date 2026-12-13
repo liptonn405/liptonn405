@@ -1,8 +1,8 @@
 export const INPUT = {
-    cursorDeadZone: 0.005,
+    cursorDeadZone: 0.0075,
     cursorJumpDistance: 0.12,
-    nearSmoothingMs: 30,
-    fastSmoothingMs: 9,
+    nearSmoothingMs: 58,
+    fastSmoothingMs: 6,
     markerSmoothingMs: 27,
     markerFastSmoothingMs: 15,
     markerGraceMs: 280,
@@ -36,6 +36,8 @@ export const MOTION = {
 export const TRACKER = {
     maxFrameSide: 384,
     minFrameMs: 20,
+    maxQueueAgeMs: 80,
+    maxResultAgeMs: 160,
 };
 
 export const INTENT = {

@@ -1,5 +1,5 @@
 import { Inspection } from "./inspection.mjs";
-import { GestureIntent, InspectionGesture } from "./intent.mjs";
+import { InspectionGesture } from "./intent.mjs";
 import { GrabController } from "./grab.mjs";
 import { Workbench } from "./workbench.mjs";
 import { InputProfile } from "./profile.mjs";
@@ -47,7 +47,6 @@ export class Workspace {
             storage = window.localStorage;
         } catch {}
         this.profile = new InputProfile(document.querySelector("main.lab").dataset.profile, storage);
-        this.intent = new GestureIntent();
         this.bench = new Workbench(scene, notice);
         this.inspection = new Inspection(this.bench);
         this.handView = new InspectionGesture();
@@ -279,9 +278,12 @@ export class Workspace {
     }
     sceneMode(engineering) {
         this.engineering = engineering;
-        $("pinch-hint").textContent = engineering ? "Щипок · выбор" : "Щипок · захват";
-        $("drag-hint").textContent = engineering ? "Тяни · разбор" : "Вести · перенос";
-        $("drag-icon").textContent = engineering ? "⟳" : "✥";
+        const lab = this.stage.closest("main");
+        const mode = engineering ? "engineering" : "physics";
+        lab.dataset.mode = mode;
+        for (const element of lab.querySelectorAll("[data-mode-only]")) {
+            element.hidden = element.dataset.modeOnly !== mode;
+        }
         this.bench.root.visible = engineering;
         for (const mesh of this.scene.meshes) mesh.visible = !engineering;
         $("scene-title").textContent = engineering ? "Системная плата" : "Физический стенд";
@@ -317,10 +319,6 @@ export class Workspace {
         $("part-label").hidden = true;
         if (!active) return;
         const service = view.service;
-        const dragHint = !view.level ? "Тяни · переворот"
-            : service.inChassis && service.side === "bottom" ? "Тяни · снять крышку"
-            : service.inChassis && service.mode === "seat" ? "Тяни к контуру" : "Тяни · разбор";
-        $("drag-hint").textContent = dragHint;
         $("verify-fault").hidden = !service.fault || !service.inChassis;
         $("verify-fault").textContent = service.fault?.checked ? "Проверено" : "Проверить";
         $("scene-title").textContent = view.level === this.bench.tray ? "Корпус" : view.level?.name ?? "Ноутбук";
@@ -339,9 +337,9 @@ export class Workspace {
     }
     aimAction(hands, hand, time) {
         const c = this.control;
-        const idle = !c.grab && !this.inspection.service.grip && !this.orbit && !this.handView.drag && !this.handView.pair && !this.menu;
+        const idle = !c.grab && !this.orbit;
         const button = idle && hand && hands.filter(h => h.closed).length < 2
-            ? this.handElement(hand.point)?.closest("#lab-mode, #lab-reset, #navigation button, #part-choice")
+            ? this.handElement(hand.point)?.closest("#lab-mode, #lab-reset")
             : null;
         if (!button && !this.action) return false;
         if (this.action?.button !== button || this.action?.id !== hand?.id ||
@@ -353,24 +351,20 @@ export class Workspace {
         }
         if (!button) return false;
         this.action.last = time;
-        const dwell = ["lab-mode", "lab-reset", "step-back"].includes(button.id) ? 260 : 125;
+        const dwell = 260;
         const progress = clamp((time - this.action.start) / dwell, 0, 1);
         c.hover = null;
         c.state = "menu";
-        if (this.engineering && this.guided) this.inspection.highlight(null);
         c.markers = hands.map(h => ({...h, holding: false, progress: h.id === hand.id ? progress : 0}));
         if (progress === 1 && hand.edge === "pinch") {
             if (button.id === "lab-mode") {
-                button.value = this.engineering ? "physics" : "engineering";
+                button.value = "engineering";
                 button.dispatchEvent(new Event("change"));
-            } else if (button.id === "part-choice") {
-                const items = this.inspection.choices;
-                this.selectPart(items[(items.indexOf(this.inspection.selection) + 1) % items.length]);
             } else button.click();
         }
         return true;
     }
-    guidedInput(hands, time, fromCamera) {
+    guidedInput(hands, time) {
         const view = this.inspection;
         const service = view.service;
         const control = this.control;
@@ -379,7 +373,6 @@ export class Workspace {
         if (service.grip) {
             const event = service.advance(hands, time);
             if (event?.grip) {
-                control.markers = fromCamera ? [service.marker(event)] : [];
                 const state = event.type === "paused" ? "tracking_lost" : "grab_one";
                 if (state !== control.state) view.highlight(null,true);
                 control.state = state;
@@ -390,38 +383,25 @@ export class Workspace {
             view.highlight(null,true);
             if (event?.type === "blocked") this.notice(view.selection === this.bench.cover
                 ? "Верни компоненты перед установкой крышки." : "Сними теплосъёмник перед осмотром процессора.");
-            this.intent.cooldown(time);
             this.refreshNavigation();
             return;
         }
-        if (fromCamera && !this.handView.drag && !this.handView.pair && hand?.pose === "palm") {
-            const cmd = this.intent.neutral(hand,time,Boolean(view.path.length || service.side === "bottom"));
-            if (cmd === "menu") { this.openMenu(hand.point); return; }
-            if (cmd === "back") { this.navigate("back"); return; }
-        } else this.intent.reset();
         const hit = hand && !this.handView.drag && !this.handView.pair ? view.pick(hand.point,true) : null;
         if (edge && hit && hands.filter(h => h.closed).length === 1) {
             this.scene.stopOrbit();
             this.selectPart(hit.part);
             service.start(edge, hit, time);
-            if (fromCamera) this.profile.confirm(edge);
             control.state = "grab_one";
-            control.markers = fromCamera ? [service.marker({grip:service.grip})] : [];
             view.highlight(hit.part,true);
             return;
         }
         const gesture = this.handView.update(hands,time,this.scene.camera.aspect,
             this.scene.camera.position.distanceTo(this.scene.focus));
-        if (gesture?.type === "select" && !fromCamera) this.selectPart(null);
+        if (gesture?.type === "select") this.selectPart(null);
         if (gesture?.type === "rotate") this.scene.queueOrbit(gesture.dx, gesture.dy);
         if (gesture?.type === "zoom") view.zoom(gesture.distance);
         control.hover = hit?.part ?? null;
         view.highlight(control.hover);
-        if (this.handView.lostAt != null) {
-            control.markers = control.markers.map(m => ({...m, paused: true}));
-        } else control.markers = fromCamera ? hands.map(h => ({...h, holding: h.closed})) : [];
-        if (this.intent.palm && control.markers.length)
-            control.markers[0].progress = clamp((time - this.intent.palm.time) / INTENT.openPalmMs,0,1);
         if (this.handView.lostAt != null) control.state = "tracking_lost";
         else if (this.handView.pair) control.state = "grab_two";
         else if (this.handView.drag?.active) control.state = "orbit";
@@ -448,7 +428,7 @@ export class Workspace {
         this.hud();
         this.notice(repairLabels[b.repair]);
     }
-    cancel() {
+    cancel({closeMenu = true} = {}) {
         if (this.mouseTurn) this.bench.release();
         this.scene.stopOrbit();
         this.handView.reset();
@@ -459,9 +439,8 @@ export class Workspace {
         $("aim-hint").textContent = "Навести";
         this.control.cancel();
         this.orbit = null;
-        this.intent.reset();
         this.mouseTurn = null;
-        this.closeMenu();
+        if (closeMenu) this.closeMenu();
     }
     undo() {
         this.cancel();
@@ -499,8 +478,6 @@ export class Workspace {
         }
         if (this.bench.tool !== "move") this.notice("");
         this.bench.setTool(tool, this.profile.value.smart, branch);
-        $("pinch-hint").textContent = tool === "move" ? "Щипок · выбор" : tool === "measure" ? "Щипок · точка" : "Щипок · захват";
-        $("drag-hint").textContent = tool === "move" ? "Вести · поворот" : "Вести · перенос";
         if (tool === "move") {
             this.guided = true;
             const b = this.bench;
@@ -511,7 +488,6 @@ export class Workspace {
             this.inspection.show();
         }
         this.refreshNavigation();
-        this.intent.cooldown(performance.now());
         this.hud();
     }
     hud() {
@@ -562,61 +538,26 @@ export class Workspace {
         el.style.top = clamp(y - mh / 2, 4, h - mh - 4) + "px";
         $("tools").setAttribute("aria-expanded", "true");
         el.querySelector('[data-tool="inspect"]').disabled = !this.bench.selected;
-        this.menuOpened = performance.now();
-        this.menuAway = null;
-        this.intent.reset();
         this.scene.viewGoal = null;
+        el.querySelector("button:not([hidden]):not(:disabled)")?.focus({preventScroll:true});
     }
     closeMenu() {
+        const menu = $("tool-menu");
+        const restoreFocus = menu.contains(document.activeElement) && !$("tools").hidden;
         this.menu = false;
-        $("tool-menu").hidden = true;
+        menu.hidden = true;
         $("tools").setAttribute("aria-expanded", "false");
-        this.aim?.el.classList.remove("aimed");
-        this.aim = null;
+        if (restoreFocus) $("tools").focus({preventScroll:true});
     }
     handElement(point) {
         const r = this.stage.getBoundingClientRect();
         return document.elementFromPoint(r.left + point.x * r.width, r.top + point.y * r.height);
     }
-    consumeUI(hand, time) {
-        const el = this.handElement(hand.point)?.closest(
-            "#tool-menu button,#tool-hud button,#tool-hud input,#tool-hud select",
-        );
-        if (el !== this.aim?.el) {
-            this.aim?.el.classList.remove("aimed");
-            this.aim = el ? { el, since: time } : null;
-            el?.classList.add("aimed");
-        }
-        if (el && this.aim)
-            el.style.setProperty(
-                "--dwell",
-                Math.round(clamp((time - this.aim.since) / INTENT.menuDwellMs, 0, 1) * 100) + "%",
-            );
-        if (el && this.aim && time - this.aim.since > INTENT.menuDwellMs && hand.edge === "pinch") {
-            if (el.type === "range") {
-                const r = el.getBoundingClientRect(),
-                    s = this.stage.getBoundingClientRect();
-                el.value =
-                    +el.min + clamp((s.left + hand.point.x * s.width - r.left) / r.width, 0, 1) * (el.max - el.min);
-                el.dispatchEvent(new Event("input"));
-            } else if (el.tagName === "SELECT") {
-                el.selectedIndex = (el.selectedIndex + 1) % el.options.length;
-                el.dispatchEvent(new Event("change"));
-            } else el.click();
-            return true;
-        }
-        if (this.menu && !el) {
-            this.menuAway ??= time;
-            if (time - this.menuAway > 1800) {
-                this.closeMenu();
-                this.intent.cooldown(time);
-                return true;
-            }
-        } else this.menuAway = null;
-        if (this.menu && !el && hand.edge === "pinch" && time - this.menuOpened > 350) this.closeMenu();
-        return Boolean(el || this.menu || this.handElement(hand.point)?.closest("#tool-hud"));
-    }
     input(hands, time, fromCamera) {
+        // Engineering accepts only DOM pointer input. A result queued before a
+        // mode change must not affect its selection, menus or scene.
+        if (this.menu || (this.engineering && fromCamera)) return;
+        if (this.engineering) hands = hands.filter(hand => hand.pointer);
         const c = this.control,
             b = this.bench,
             p = this.profile;
@@ -630,7 +571,7 @@ export class Workspace {
             if (p.leading) hands.sort((a, b) => Number(b.side === p.leading) - Number(a.side === p.leading));
         }
         const h = hands.find((hand) => hand.edge === "pinch") ?? hands[0];
-        if (fromCamera && h && !c.grab && !this.inspection.service.grip && !this.orbit && !this.menu) {
+        if (fromCamera && h && !c.grab && !this.orbit) {
             p.observe(h, time);
             c.tuning = p.tuning();
         }
@@ -639,26 +580,11 @@ export class Workspace {
             return;
         }
         if (fromCamera && this.aimAction(hands, h, time)) return;
-        if (this.engineering && this.guided && !this.menu) {
-            this.guidedInput(hands,time,fromCamera);
+        if (this.engineering && this.guided) {
+            this.guidedInput(hands,time);
             return;
         }
-        if (h && fromCamera && !c.grab && !this.orbit && this.consumeUI(h, time)) {
-            c.update(
-                hands.map((a) => ({ ...a, edge: null })),
-                time,
-            );
-            c.state = "menu";
-            return;
-        }
-        if (this.menu) {
-            if (!h && time - this.menuOpened > 900) this.closeMenu();
-            return;
-        }
-        if (!h) {
-            this.intent.reset();
-            this.orbit = null;
-        }
+        if (!h) this.orbit = null;
         if (this.orbit) {
             const owner = hands.find((a) => a.id === this.orbit.id);
             if (!owner?.closed) {
@@ -693,8 +619,7 @@ export class Workspace {
                     : this.scene.hit(h.point)
                 : null;
         if (h && !c.grab && h.edge === "pinch") {
-            this.intent.reset();
-            if (this.engineering && b.tool === "measure") {
+                if (this.engineering && b.tool === "measure") {
                 b.measure(h.point);
                 return;
             }
@@ -705,32 +630,16 @@ export class Workspace {
             }
             this.scene.viewGoal = null;
             this.scene.stopOrbit();
-            p.confirm(h);
-        }
-        if (this.engineering && !c.grab && fromCamera) {
-            const command = this.intent.neutral(h, time, b.tool !== "move");
-            if (command === "menu") {
-                this.openMenu(h.point);
-                return;
-            }
-            if (command === "back") {
-                this.back();
-                return;
-            }
+            if (fromCamera) p.confirm(h);
         }
         const previous = c.grab,
             owner = hands.find((a) => previous?.owners.includes(a.id));
         c.update(hands, time);
-        if (this.intent.palm && !c.grab) {
-            const marker = c.markers.find((m) => m.id === this.intent.palm.id);
-            if (marker) marker.progress = clamp((time - this.intent.palm.time) / INTENT.openPalmMs, 0, 1);
-        }
         if (this.engineering && b.hover !== c.hover) {
             b.hover = c.hover;
             b.dirty();
         }
         if (previous && !c.grab) {
-            this.intent.cooldown(time);
             if (this.engineering && owner?.edge === "release" && ["assemble", "repair"].includes(b.tool))
                 b.snap(previous.item);
             this.hud();

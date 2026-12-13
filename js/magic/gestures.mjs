@@ -11,13 +11,24 @@ const distance = (a, b, aspect = 1) => Math.hypot((a.x - b.x) * aspect, a.y - b.
 const blend = (from, to, alpha) => from + (to - from) * alpha;
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
-function cursorPoint(previous, sample, elapsed, aspect, stability=1) {
+function filterCursor(track, sample, elapsed, aspect, stability = 1) {
+    const previous = track.tip;
     const gap = distance(previous, sample, aspect);
-    const deadZone=INPUT.cursorDeadZone*stability;
+    const rawTravel = distance(track.rawTip, sample, aspect);
+    const dx = (sample.x - track.rawTip.x) * aspect;
+    const dy = sample.y - track.rawTip.y;
+    const aligned = dx * track.tipDx + dy * track.tipDy > 0;
+    // A large displacement needs one sample. A small displacement needs
+    // directional agreement so alternating landmark noise cannot open the filter.
+    const motion = rawTravel > .025 || aligned ? rawTravel * 1000 / elapsed : 0;
+    const response = clamp((motion - .18) / .88, 0, 1);
+    const deadZone = blend(INPUT.cursorDeadZone * stability, .0011, response);
+    track.rawTip = sample;
+    track.tipDx = dx;
+    track.tipDy = dy;
     if (gap <= deadZone) return previous;
-    const speed = gap * 1000 / elapsed;
-    const tau = blend(INPUT.nearSmoothingMs, INPUT.fastSmoothingMs, Math.min(1, speed / 1.2));
-    const alpha = (1 - Math.exp(-elapsed / (tau*stability))) * (1 - deadZone / gap);
+    const timeConstant = blend(INPUT.nearSmoothingMs * stability, INPUT.fastSmoothingMs, response);
+    const alpha = (1 - Math.exp(-elapsed / timeConstant)) * (1 - deadZone / gap);
     return { x: blend(previous.x, sample.x, alpha), y: blend(previous.y, sample.y, alpha) };
 }
 
@@ -86,8 +97,9 @@ function measurements(points, world, handedness, aspect) {
     if (spread < 0.018) return null;
     const pose=fingerPose(world);
     const ratio=distance(points[4],points[8],aspect)/spread;
-    const weight=pose==="point" ? .5+clamp((ratio-.4)/.55,0,1)*.5 : .5;
-    const tip={x:blend(points[4].x,points[8].x,weight),y:blend(points[4].y,points[8].y,weight)};
+    // Keep the same geometric anchor as a pinch approaches. A classifier
+    // change between pointing and a neutral pose must not move the cursor.
+    const tip = {x:(points[4].x+points[8].x)/2, y:(points[4].y+points[8].y)/2};
     return {
         spread, palm, tip: pointerToScreen(tip, true), points, handedness, world,
         pose,ratio,
@@ -171,7 +183,7 @@ export class HandIdentity {
             if (!track) {
                 track = {
                     filter: new PoseFilter(), id: ++this.lastId, pinch: new Pinch(), seen: time,
-                    tip: sample.tip, palm: sample.palm,
+                    tip: sample.tip, rawTip: sample.tip, tipDx:0, tipDy:0, palm: sample.palm,
                     dx: 0, dy: 0, handedness: sample.handedness,
                 };
                 this.tracks.push(track);
@@ -179,13 +191,13 @@ export class HandIdentity {
             const discontinuity = distance(sample.palm, track.palm, aspect) > 0.29;
             const dt = clamp(time - track.seen, 1, 200);
             // A fingertip can briefly jump to another landmark while the palm stays put.
-            const tipJump = distance(track.tip, sample.tip, aspect) > INPUT.cursorJumpDistance
+            const tipJump = distance(track.rawTip, sample.tip, aspect) > INPUT.cursorJumpDistance
                 && distance(track.palm, sample.palm, aspect) < INPUT.cursorJumpDistance / 2;
             const confirmed = track.tipCandidate && dt < 135 && track.missingSince == null
                 && distance(track.tipCandidate, sample.tip, aspect) < INPUT.cursorJumpDistance / 2;
             if (tipJump && !confirmed) track.tipCandidate = sample.tip;
             else {
-                track.tip = cursorPoint(track.tip, sample.tip, dt, aspect,this.profile?.stability);
+                track.tip = filterCursor(track, sample.tip, dt, aspect,this.profile?.stability);
                 track.tipCandidate = null;
             }
             track.dx = blend(track.dx, clamp((sample.palm.x - track.palm.x) / dt, -0.003, 0.003), 0.52);
@@ -207,9 +219,6 @@ export class HandIdentity {
             const palmArea=Math.abs((sample.points[5].x-sample.points[17].x)*(sample.points[9].y-sample.points[0].y)
                 -(sample.points[5].y-sample.points[17].y)*(sample.points[9].x-sample.points[0].x))*aspect;
             const foreshortened=palmArea/(sample.spread*sample.spread)<.15;
-            // An existing, clearly closed grip may resume immediately even when
-            // skipping one estimate took longer than the edge confirmation window.
-            const continuing = !discontinuity && track.pinch.state === "closed" && sample.ratio < .38;
             const oriented = palmOrientation(sample.world);
             const pose = sample.pose;
             const palmWorld = sample.world;
@@ -231,7 +240,7 @@ export class HandIdentity {
             }
             const edgeOnGrip = foreshortened && track.pinch.state === "closed" &&
                 spatial != null && spatial < close + INTENT.pinchHysteresis;
-            const reliable = (!foreshortened || edgeOnGrip) && !track.tipCandidate && (!returning || continuing) &&
+            const reliable = (!foreshortened || edgeOnGrip) && !track.tipCandidate && !discontinuity &&
                 ![0, 4, 5, 8, 9, 17].some(i => recovered.has(i));
             let edge = null;
             if (reliable && !returning && !edgeOnGrip) edge = track.pinch.update(ratio,time,close);
