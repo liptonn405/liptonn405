@@ -34,6 +34,7 @@
                         <button id="step-back" hidden>← Назад</button>
                         <select id="part-choice" aria-label="Выбрать деталь" hidden></select>
                         <button id="open-part" hidden>Разобрать ноутбук</button>
+                        <button id="verify-fault" hidden>Проверить</button>
                         <button id="tools" aria-expanded="false" aria-controls="tool-menu" hidden>Инструменты</button>
                     </div>
                 </div>
@@ -45,6 +46,11 @@
                 </div>
                 <span id="part-label" hidden></span>
                 <div id="tool-menu" aria-label="Инструменты стенда" hidden>
+                    <button data-tool="lab-study">Изучить</button>
+                    <button data-tool="lab-power">Диагностика · питание</button>
+                    <button data-tool="lab-heat">Диагностика · охлаждение</button>
+                    <button data-tool="lab-seat">Сборка</button>
+                    <button data-tool="more">Дополнительные инструменты</button>
                     <button data-tool="inspect">Осмотр</button><button data-tool="explode">Разборка</button>
                     <button data-tool="assemble">Сборка</button><button data-tool="thermal">Тепло</button>
                     <button data-tool="signals">Сигналы</button><button data-tool="xray">Рентген</button>
@@ -81,7 +87,7 @@
             <h1>Telekinesis <span>Lab</span></h1>
             <p><strong id="scene-title"></strong> · <span id="scene-mode"></span></p>
             <p>Учебная модель со схематичными соединениями. Толщины увеличены для наглядности.</p>
-            <p>Наведись на деталь и выбери её щипком, кликом или касанием. Для разбора нажми кнопку под моделью. Подержи маркер на кнопке до заполнения кольца и сделай щипок. Так же переключаются режимы сверху. Для выбора из списка каждый щипок переходит к следующей детали.</p>
+            <p>Наведи маркер на ноутбук, сомкни большой и указательный пальцы и потяни в сторону. Так же захватывай крышку и возвращай компоненты в контур. На плате потяни за чип вверх для учебного разреза. Щипок на пустом месте вращает вид. Ладонь на месте открывает инструменты, короткий широкий взмах открытой ладонью возвращает на уровень назад. Для разбора нажми кнопку под моделью. Подержи маркер на кнопке до заполнения кольца и сделай щипок. Так же переключаются режимы сверху. Для выбора из списка каждый щипок переходит к следующей детали.</p>
             <p>Удерживай и веди, чтобы вращать сцену. Для масштаба сведи или разведи две зажатые руки, два пальца на экране или прокрути колесо.</p>
             <p>В песочнице захват перемещает фигуру, поворот кисти вращает её. Отпусти в движении для броска. Вторая рука на той же фигуре меняет её размер.</p>
             <p>На сцене ← → выбирают деталь, Enter раскрывает, + и − меняют масштаб, Esc возвращает назад, R собирает ноутбук. Вращение — Shift + ← → и ↑ ↓.</p>
@@ -101,6 +107,15 @@
                     <label><input type="checkbox" data-pref="skeleton"> Скелет</label><label><input type="checkbox" data-pref="effects"> Эффекты</label>
                     <button id="calibrate">Калибровка</button><button id="forget">Сброс адаптации</button>
                 </div></details>
+            <p>Учебная модель по мотивам ThinkPad T14 Gen 2 Intel. Разрезы показывают устройство FCBGA и кристалла в условном масштабе.</p>
+            <details><summary>Технические источники</summary>
+                <ul>
+                    <li><a href="https://download.lenovo.com/pccbbs/mobiles_pdf/t14_gen2_p14s_gen2_hmm_en.pdf#page=83">Lenovo · сервисное руководство</a></li>
+                    <li><a href="https://www.intel.com/content/www/us/en/products/sku/208658/intel-core-i51135g7-processor-8m-cache-up-to-4-20-ghz/specifications.html">Intel · Core i5-1135G7</a></li>
+                    <li><a href="https://www.ti.com/lit/ug/spru811a/spru811a.pdf">Texas Instruments · справочник по flip-chip BGA</a></li>
+                    <li><a href="https://download.intel.com/newsroom/kits/ml50/pdfs/Sand-to-Silicon_22nm-April2015.pdf">Intel · пример межсоединений</a></li>
+                </ul>
+            </details>
             <p id="lab-privacy">Кадры камеры обрабатываются на устройстве. Профиль управления хранится в этом браузере.</p>
             <details class="lab-diagnostics" id="lab-diagnostics">
                 <summary>Диагностика</summary>

@@ -867,7 +867,7 @@ test("laptop inspection isolates each assembly, restores the path and reassemble
     settle();
     assert.ok(part("battery").node.position.y - part("battery").size[1] / 2 > 1);
     for (const path of [
-        ["pcb", "cpu", "die"], ["pcb", "ram", "dram0", "memory0"],
+        ["pcb", "cpu", "die", "metal"], ["pcb", "ram", "dram0", "memory0"],
         ["pcb", "ssd", "nand", "flash2"], ["pcb", "vrm", "coil0"],
         ["pcb", "laminate", "copper1"], ["pcb", "fan", "rotor"],
         ["cooler", "radiator"], ["battery", "bms"], ["deck", "keyboard"], ["display", "panel"],
@@ -912,11 +912,13 @@ test("assembled packages occupy separate volumes and top-side lanes do not cross
     });
     const {root, parts, board} = makeHardware();
     root.updateMatrixWorld(true);
-    const bounds = parts.map(p => new Box3().setFromObject(p.body));
-    for (let i = 0; i < parts.length; ++i) {
-        for (let j = i + 1; j < parts.length; ++j) {
+    // Microscope-only geometry is visible as an expanded section with schematic thicknesses.
+    const physical = parts.filter(part => !part.educational);
+    const bounds = physical.map(p => new Box3().setFromObject(p.body));
+    for (let i = 0; i < physical.length; ++i) {
+        for (let j = i + 1; j < physical.length; ++j) {
             const size = bounds[i].clone().intersect(bounds[j]).getSize(new Vector3());
-            assert.ok(Math.min(size.x, size.y, size.z) < 1e-5, parts[i].id + " overlaps " + parts[j].id);
+            assert.ok(Math.min(size.x, size.y, size.z) < 1e-5, physical[i].id + " overlaps " + physical[j].id);
         }
     }
 
@@ -932,6 +934,13 @@ test("assembled packages occupy separate volumes and top-side lanes do not cross
     }
     for (const part of parts.filter(p => /^(lid|die|copper[01]|flash[012])$/.test(p.id))) {
         assert.equal(Math.hypot(part.offset.x,part.offset.z),0,part.id);
+    }
+    const part = id => parts.find(p => p.id === id);
+    assert.equal(part("lid"),undefined);
+    assert.ok(part("bga").home.y < 0 && part("die").home.y > part("bumps").home.y);
+    for (const id of ["transistors","contacts","dielectric","metal","passivation"]) {
+        assert.equal(part(id).parent,part("die"));
+        assert.ok(part(id).home.y < 0 && part(id).educational);
     }
     const lines = board.node.children.find(mesh => mesh.isLineSegments);
     const position = lines.geometry.attributes.position;
@@ -1046,4 +1055,29 @@ test("ending two-hand inspection continues orbit without selecting a second time
     step(40, hand(1,.3,.4), hand(2,.7,.4,"pinch"));
     assert.equal(step(80, hand(1,.32,.4),hand(2,.7,.4,"release")), null);
     assert.equal(step(145, hand(1,.38,.4)).type,"rotate");
+});
+
+test("service grip ignores a quick touch and cancels a long pause without moving the part", async () => {
+    const {Service} = await import("../js/magic/service.mjs");
+    const plate = {
+        node: {rotation:{x:0}}, id:"panel",
+    };
+    const {Group} = await import("../js/magic/vendor/three/build/three.module.min.js");
+    const bench = {root:new Group(),parts:[plate],dirty() {}};
+    const view = {bench,scene:{width:1000,height:700},level:null,show() {}};
+    const service = new Service(view);
+    view.service = service;
+    const open = time => service.start(hand(1,.45,.45,"pinch"),{part:{}},time);
+    open(0);
+    service.advance([hand(1,.452,.45)],40);
+    service.advance([hand(1,.452,.45,"release")],90);
+    assert.equal(service.side,undefined);
+    assert.equal(plate.node.rotation.x,0);
+    open(120);
+    service.advance([hand(1,.52,.46)],160);
+    assert.ok(plate.node.rotation.x > 1);
+    assert.equal(service.advance([],200).type,"paused");
+    assert.equal(service.advance([],650).type,"cancel");
+    assert.equal(service.grip,null);
+    assert.equal(plate.node.rotation.x,0);
 });

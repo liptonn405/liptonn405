@@ -7,9 +7,18 @@ export function makeHardware() {
     const cube = new T.BoxGeometry(),
         pin = new T.CylinderGeometry(1, 1, 1, 20);
     const palette = new Map();
+    // Surface finishes are keyed by the same palette used for the instanced geometry.
+    const finishes = new Map([
+        [0x383b42,[.60,.15]], [0x646c75,[.55,.22]], [0x24282f,[.66,.07]],
+        [0x1b4942,[.52,.07]], [0x909697,[.28,.82]], [0x858683,[.33,.78]],
+        [0xb97751,[.35,.81]], [0xc58256,[.31,.88]], [0x697679,[.34,.82]],
+        [0x636b7e,[.28,.52]], [0xa0aaa8,[.38,.65]], [0x584339,[.58,.03]],
+    ]);
     function material(color) {
-        if (!palette.has(color))
-            palette.set(color, new T.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.48 }));
+        if (!palette.has(color)) {
+            const [roughness,metalness] = finishes.get(color) ?? [.57,.27];
+            palette.set(color, new T.MeshStandardMaterial({color,roughness,metalness}));
+        }
         return palette.get(color);
     }
     function solid(group, size, pos, color, geom = cube) {
@@ -131,9 +140,22 @@ export function makeHardware() {
         null,
         [0, 0.64, 0],
         [0, 0, 0],
-        [5.95, 0.18, 4.48],
+        [5.72, 0.075, 4.19],
         0x384957,
     );
+    const cover = part("cover", "Нижняя крышка",
+        "Сервисный доступ снизу. В этой симуляции крепёж уже освобождён.",
+        tray, [0,-.11,0], [0,0,0], [5.95,.13,4.48], 0x383b42);
+    const feet = [-1.79,1.79].map(z => [0,-.09,z]);
+    bank(cover.node, [4.65,.041,.16], feet, 0x15171a);
+    bank(cover.node, [.016,.004,.26], Array.from({length:32},(_,i)=>[-2.45+i*.052,-.067,-.94]), 0x161a1f);
+    for (const x of [-2.64,0,2.64]) for (const z of [-1.47,1.56]) {
+        solid(cover.node, [.060,.006,.060], [x,-.066,z], 0x727781, pin);
+        box(cover.node, [.068,.003,.013], [x,-.070,z], 0x1b1e23);
+        box(cover.node, [.013,.003,.068], [x,-.070,z], 0x1b1e23);
+    }
+    cover.body.material.roughness = .63;
+    cover.body.material.metalness = .15;
     for (const x of [-2.76, 2.76])
         for (const z of [-1.938, 1.57]) {
             solid(tray.node, [0.062, 0.27, 0.062], [x, 0.225, z], 0xc29d67, pin);
@@ -146,9 +168,14 @@ export function makeHardware() {
         tray,
         [0, 0.27, -0.55],
         [0, 1.02, 0],
-        [5.38, 0.10, 3.04],
+        [5.38, 0.093, 3.04],
         0x1b4942,
     );
+    // Break the substrate edge into solder-mask faces and a dielectric core.
+    for (const z of [-1.518,1.518])
+        box(board.node,[5.11,.014,.012],[0,-.011,z],0x807049);
+    for (const x of [-2.689,2.689])
+        box(board.node,[.009,.014,2.73],[x,-.011,0],0x807049);
     // Socket rims, package pads and via arrays are deliberately schematic.
     for (const [x, z, w, d] of [
         [-0.62, -0.24, 1.34, 1.22],
@@ -173,6 +200,11 @@ export function makeHardware() {
     bank(socket.node, [0.035, 0.095, 0.035],
         Array.from({ length: 12 }, (_, i) => [-0.35 + (i % 6) * 0.14, 0.085, -0.06 + Math.floor(i / 6) * 0.12]),
         0xc7a569);
+    const plug = part("plug", "Штекер аккумулятора",
+        "Вставь штекер до посадки в колодку питания. Отключение батареи размыкает цепь в этой симуляции.",
+        board, [1.84,.148,.135], [0,0,0], [.77,.09,.16], 0x8a9094);
+    bank(plug.node, [.030,.060,.13],
+        Array.from({length:8},(_,i)=>[.048*(i-3.5),0,.132]), 0x29292d);
     legend(board.node, "J2 PWR", 1.92, 0.18, 0.52, 0.059);
     legend(board.node, "DIMM A", 1.32, -0.45, 0.50, 0.059);
 
@@ -186,54 +218,81 @@ export function makeHardware() {
             [5.34, 0.025, 3], i ? 0x346674 : 0xb47548);
         layers.push(layer.body);
     }
-    const cpu = part(
-        "cpu",
-        "Процессор",
-        "Подложка и теплораспределительная крышка защищают вычислительный кристалл.",
-        board,
-        [-0.62, 0.207, -0.24],
-        [-0.26, 0.62, 0.18],
-        [1.22, 0.19, 1.12],
-        0x263839,
-    );
-    const lid = part(
-        "lid",
-        "Крышка процессора",
-        "Распределяет тепло к системе охлаждения.",
-        cpu,
-        [0, 0.194, 0],
-        [0, 1.04, 0],
-        [1.05, 0.11, 0.95],
-        0x959da1,
-    );
-    legend(lid.node, "CPU   /   CORE", -.045, -.105, .73, .058, "#333d42");
-    legend(lid.node, "BGA   01   •   REV A", -.035, .027, .74, .058, "#465051");
-    legend(lid.node, "A0   16M", -.234, .138, .34, .058, "#465051");
-    solid(lid.node, [.023,.003,.023], [-.428,.057,.381], 0x394249, pin);
-    const die = part(
-        "die",
-        "Кристалл",
-        "Условная схема ядра и кэш-памяти на подложке процессора.",
-        cpu,
-        [0, 0.113, 0],
-        [0, 0.53, 0],
-        [0.51, 0.026, 0.55],
-        0x4995a4,
-    );
-    // Repeated logic blocks, cache banks and the interconnect are schematic.
-    const cores = Array.from({length:6}, (_,i) => [(i%2 ? 1 : -1)*.119,.017,(Math.floor(i/2)-1)*.167]);
-    bank(die.node, [.195,.007,.148], cores, 0x516c7e);
-    bank(die.node, [.057,.001,.060], cores.flatMap(([x,,z]) =>
-        [-.032,.032].map(dz => [x + Math.sign(x)*.061,.021,z+dz])), 0xb89c77);
-    bank(die.node, [.103,.001,.011], cores.flatMap(([x,,z]) =>
-        Array.from({length:8},(_,i)=>[x-Math.sign(x)*.034,.021,z-.056+i*.016])), 0x80b3b6);
-    bank(die.node, [.005,.001,.491], [[-.009,.014,0],[.009,.014,0]], 0xc0ae83);
-    const pads = [];
-    for (let row = 0; row < 12; row++) for (let col = 0; col < 13; col++) {
-        if (row >= 2 && row <= 9 && col >= 3 && col <= 9) continue;
-        pads.push([(col - 6) * 0.084, 0.097, (row - 5.5) * 0.083]);
+    const cpu = part("cpu", "Intel Core i5-1135G7 · FCBGA1449",
+        "Припаянный корпус. Потяни вверх, чтобы открыть учебный разрез корпуса.",
+        board, [-.62,.146,-.24], [-.26,.62,.18], [1.22,.088,1.12], 0x253d34);
+    const balls = part("bga", "Шары BGA", "Крупные шары припоя соединяют подложку корпуса с системной платой. Ряд условный.",
+        cpu, [0,-.071,0], [0,-.50,0], [1.02,.045,.94], 0x32453e);
+    balls.body.material.visible = false;
+    // Sparse illustrative samples, independent of the actual FCBGA1449 ball assignment.
+    const sampleGrid = (width, depth, step, y) => Array.from({length:width*depth}, (_,i) =>
+        [(i%width-(width-1)/2)*step,y,(Math.floor(i/width)-(depth-1)/2)*step]);
+    const solder = new T.SphereGeometry(1, 10, 6);
+    bank(balls.node, [.031,.022,.031], sampleGrid(8,7,.124,0), 0xa0aaa8, solder);
+    const landing = part("lands", "Фрагмент платы · площадки BGA",
+        "Шары припаиваются к площадкам системной платы. Показан условный фрагмент контактного поля.",
+        cpu, [0,-.113,0], [0,-.77,0], [1.36,.041,1.22], 0x245044);
+    landing.educational = true;
+    bank(landing.node,[.036,.003,.036],sampleGrid(8,7,.124,.0225),0xbba579,pin);
+    bank(landing.node,[.009,.001,.13],Array.from({length:8},(_,i)=>[(i-3.5)*.124,.022,-.437]),0xa09161);
+    const underfill = part("bumps", "Микроконтакты и underfill",
+        "Мелкие контакты соединяют активную сторону кристалла с подложкой. Заполнитель вокруг них разгружает соединения.",
+        cpu, [0,.067,0], [0,.29,0], [.63,.038,.62], 0x584339);
+    underfill.body.material.transparent = true;
+    underfill.body.material.opacity = .46;
+    bank(underfill.node, [.019,.017,.019], sampleGrid(7,7,.083,0), 0xd3a36d, solder);
+    // Peripheral package material. The back of the silicon meets TIM directly.
+    const lid = part("compound", "Краевой компаунд",
+        "Условная область заливки по краям подложки корпуса. Над кристаллом расположен термоинтерфейс системы охлаждения.",
+        cpu, [-.47,.080,0], [-.20,.56,0], [.13,.061,.80], 0x302a29);
+    const die = part("die", "Кристалл · обратная сторона",
+        "Кремний обращён к термоинтерфейсу. Активная сторона внизу, к микроконтактам. Потяни вверх для микроразреза.",
+        cpu, [0,.130,0], [0,.64,0], [.66,.066,.65], 0x636b7e);
+    die.body.material.roughness = .25;
+    legend(die.node, "Si", -.22, -.239, .094, .035);
+    // Y decreases from bulk silicon towards the bumps in a face-down package.
+    const transistors = part("transistors", "Транзисторы",
+        "Активные области и затворы на лицевой стороне кремния. Рисунок условный.",
+        die, [0,-.038,0], [0,-.17,0], [.59,.007,.57], 0x69776f);
+    bank(transistors.node, [.022,.005,.151], Array.from({length:27}, (_,i) =>
+        [((i%9)-4)*.058,-.005,(Math.floor(i/9)-1)*.175]), 0xc5a475);
+    const contacts = part("contacts", "Контакты транзисторов",
+        "Локальные проводящие контакты передают сигнал от активных областей к металлизации.",
+        die, [0,-.047,0], [0,-.35,0], [.59,.008,.57], 0x36434d);
+    bank(contacts.node, [.012,.012,.012], sampleGrid(11,10,.049,-.006), 0xc8bd9f, pin);
+    const dielectric = part("dielectric", "Межслойный диэлектрик",
+        "Изолирует проводники. В металлизированных отверстиях проходят вертикальные соединения.",
+        die, [0,-.057,0], [0,-.53,0], [.59,.010,.57], 0x517683);
+    dielectric.body.material.transparent = true;
+    dielectric.body.material.opacity = .60;
+    bank(dielectric.node,[.012,.015,.012],sampleGrid(8,7,.067,0),0xb68763,pin);
+    const metal = part("metal", "Металлизация и via",
+        "Проводники разных направлений и переходы между ними. Показаны примеры, без указания числа уровней и топологии i5.",
+        die, [0,-.074,0], [0,-.72,0], [.59,.019,.57], 0x3d4d57);
+    for (const face of [-1,1]) {
+        const stripes = Array.from({length:8}, (_,i) => face > 0
+            ? [(i-3.5)*.056,.012,-.035] : [.035,-.012,(i-3.5)*.056]);
+        bank(metal.node, face > 0 ? [.025,.004,.46] : [.46,.004,.025], stripes, 0xc08f65);
     }
-    bank(cpu.node, [0.046, 0.004, 0.047], pads, 0xbb995f);
+    bank(metal.node, [.011,.027,.011], sampleGrid(6,6,.057,0), 0xd6a16e, pin);
+    const passivation = part("passivation", "Пассивация и контактные площадки",
+        "Защитный слой закрывает металлизацию. Окна оставляют доступ к площадкам микроконтактов.",
+        die, [0,-.089,0], [0,-.91,0], [.60,.009,.58], 0x4e667b);
+    bank(passivation.node,[.029,.003,.029],sampleGrid(7,7,.073,-.0058),0xb8aa81);
+    bank(passivation.node,[.016,.002,.016],sampleGrid(7,7,.073,-.0074),0x292f42);
+    // Use the same positions in both views while keeping the physical die thin.
+    const microLayers = [transistors, contacts, dielectric, metal, passivation];
+    for (const layer of microLayers) layer.educational = true;
+    legend(cpu.node, "U1   BGA", .38, .47, .35, .045);
+    const bypass = [-.413,.413].flatMap(x =>
+        Array.from({length:6},(_,i)=>[x,.057,-.305+i*.108]));
+    bank(cpu.node,[.061,.025,.049],bypass,0x958064);
+    bank(cpu.node,[.019,.026,.051],bypass.flatMap(([x,y,z])=>[[x-.028,y,z],[x+.028,y,z]]),0xc1bab0);
+    footprints(cpu.node,[[0,0]],-.045,8,7,.124);
+    bank(cpu.node,[.009,.002,.103],
+        Array.from({length:12},(_,i)=>[-.43+i*.076,.045,.385]),0xa8945b);
+    bank(cpu.node,[1,1,1],Array.from({length:12},(_,i)=>[-.43+i*.076,.045,.334]),
+        0xb49b62,new T.RingGeometry(.006,.012,12).rotateX(-Math.PI/2));
     const ram = part(
         "ram",
         "Оперативная память",
@@ -491,14 +550,18 @@ export function makeHardware() {
     legend(bms.node, "BMS", -0.147, 0, 0.19, 0.12);
     legend(battery.node, "Li-POLY  /  BAT1", 0.25, 0.44, 0.90, 0.107);
 
-    const cooler = part("cooler", "Теплосъёмник", "Медная пластина и тепловая трубка переносят тепло к рёбрам у вентилятора.",
-        tray, [-0.62, 0.782, -0.79], [0.32, 1.78, -2.03], [1.18, 0.10, 1.03], 0xb97751);
+    const cooler = part("cooler", "Теплосъёмник", "Тепло идёт от кремния через термоинтерфейс к медной пластине и дальше по трубке к алюминиевым рёбрам.",
+        tray, [-0.62, 0.680, -0.79], [0.32, 1.78, -2.03], [1.18, 0.10, 1.03], 0xb97751);
     for (const x of [-.49,.49]) for (const z of [-.42,.42]) {
         solid(cooler.node, [.062,.042,.062], [x,.071,z], 0x858683, pin);
         box(cooler.node, [.08,.005,.012], [x,.094,z], 0x26272a);
         box(cooler.node, [.012,.005,.08], [x,.094,z], 0x26272a);
     }
-    const radiator = part("radiator", "Пакет рёбер", "Поток воздуха вентилятора уносит тепло с медных пластин.",
+    const tim = part("tim", "Термоинтерфейс",
+        "Тонкий слой заполняет неровности между обратной стороной кремния и медной контактной пластиной.",
+        tray, [-.62,.604,-.79], [0,0,0], [.62,.037,.60], 0xa19c8d);
+    bank(tim.node, [.026,.002,.14], Array.from({length:9},(_,i)=>[-.22+i*.053,.020,.03]),0xb2a99d);
+    const radiator = part("radiator", "Пакет рёбер", "Вентилятор продувает пакет алюминиевых рёбер и выносит тепло через решётку.",
         cooler, [-1.35, 0.032, -1.13], [-0.45, 0.40, -0.29], [0.72, 0.036, 0.33], 0x98542d);
     const pipe = new T.CatmullRomCurve3([
         [0, 0.11, 0], [-0.48, 0.11, -0.14], [-0.87, 0.11, -0.55],
@@ -648,5 +711,5 @@ export function makeHardware() {
         line.frustumCulled = false;
         return { target, line, dot };
     });
-    return { root, screen, laminate, battery, cooler, parts, board, tray, cpu, lid, fan, fastener, rotor, layers, routes };
+    return { root, screen, laminate, battery, cooler, cover, plug, tim, parts, board, tray, cpu, lid, fan, fastener, rotor, layers, routes };
 }

@@ -87,6 +87,9 @@ export class LabScene {
         const fill = new THREE.DirectionalLight(0xbadfff, 1.4);
         fill.position.set(3, 4, 7);
         this.world.add(fill);
+        const serviceFill = new THREE.DirectionalLight(0xc1d3e1, 1.45);
+        serviceFill.position.set(-2,-6,3);
+        this.world.add(serviceFill);
 
         this.resize();
     }
@@ -150,7 +153,8 @@ export class LabScene {
         this.viewGoal = null;
         const spherical = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.focus));
         spherical.theta -= dx*4.2;
-        spherical.phi = THREE.MathUtils.clamp(spherical.phi - dy*3.1,.16,1.49);
+        const [min,max] = this.orbitRange ?? [.16,1.49];
+        spherical.phi = THREE.MathUtils.clamp(spherical.phi - dy*3.1,min,max);
         this.camera.position.setFromSpherical(spherical).add(this.focus);
         this.align();
     }

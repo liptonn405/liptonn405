@@ -331,8 +331,11 @@ async function mount() {
             setMessage("Распознавание ждёт новые кадры с камеры.");
         } else if (trackingAge > 300 && !waitingForTracking) {
             waitingForTracking = true;
-            grab.pauseTracking();
-            interpolation.update(grab.markers, time, true);
+            if (workspace.inspection.service.grip) applyHands([],time,true);
+            else {
+                grab.pauseTracking();
+                interpolation.update(grab.markers, time, true);
+            }
             showHandCount(0);
         }
         if(activeState==="active" && previewToggle.checked && workspace.profile.value.skeleton){
@@ -360,7 +363,7 @@ async function mount() {
         const alpha = workspace.engineering ? 1 : physics.step(elapsed / 1000, time);
         const physicsMs = performance.now() - physicsStart;
         frameTime = time;
-        const grabState = grab.grab ? grab.state : null;
+        const grabState = grab.grab || workspace.inspection.service.grip ? grab.state : null;
         if (grabState !== displayedGrab) {
             displayedGrab = grabState;
             if (grabState) stage.dataset.grab = grabState;

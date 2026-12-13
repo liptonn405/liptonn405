@@ -210,27 +210,31 @@ export class HandIdentity {
             // An existing, clearly closed grip may resume immediately even when
             // skipping one estimate took longer than the edge confirmation window.
             const continuing = !discontinuity && track.pinch.state === "closed" && sample.ratio < .38;
-            const reliable = !foreshortened && !track.tipCandidate && (!returning || continuing) &&
-                ![0, 4, 5, 8, 9, 17].some(i => recovered.has(i));
             const oriented = palmOrientation(sample.world);
             const pose = sample.pose;
             const palmWorld = sample.world;
-            // Use the instantaneous normalized gap. Pinch already confirms independent
-            // samples over time, so another low-pass here would delay both edges.
+            const close = this.profile?.pinch ?? INTENT.defaultPinch;
             let ratio = sample.ratio;
+            let spatial = null;
             if (palmWorld && oriented) {
-                const gap = (a,b) => Math.hypot(...["x","y","z"].map(k => palmWorld[a][k] - palmWorld[b][k]));
+                const gap = (a,b) => Math.hypot(palmWorld[a].x-palmWorld[b].x,
+                    palmWorld[a].y-palmWorld[b].y, palmWorld[a].z-palmWorld[b].z);
                 const tips = gap(4,8);
                 const span = (gap(0,9) + gap(5,17)) / 2;
-                if (span > 0.015 && tips > 0.0001) {
-                    const spatial = tips / span;
-                    // Require clear separation in the image as well as the estimated
-                    // depth before a turned palm can release an existing grab.
-                    ratio = track.pinch.state === "closed" ? Math.min(spatial, ratio) : Math.max(spatial, ratio);
+                if (span > .015 && tips > .0001) {
+                    spatial = tips/span;
+                    if (track.pinch.state === "closed") ratio = Math.min(spatial, ratio);
+                    // Touching tips in the image can tolerate moderate depth noise.
+                    // Large disagreement can be two fingertips crossing in projection.
+                    else if (!(ratio < close*.72 && spatial < close*1.65)) ratio = Math.max(spatial,ratio);
                 }
             }
+            const edgeOnGrip = foreshortened && track.pinch.state === "closed" &&
+                spatial != null && spatial < close + INTENT.pinchHysteresis;
+            const reliable = (!foreshortened || edgeOnGrip) && !track.tipCandidate && (!returning || continuing) &&
+                ![0, 4, 5, 8, 9, 17].some(i => recovered.has(i));
             let edge = null;
-            if (reliable && !returning) edge = track.pinch.update(ratio, time, this.profile?.pinch);
+            if (reliable && !returning && !edgeOnGrip) edge = track.pinch.update(ratio,time,close);
             else track.pinch.pending = null;
             const closed = track.pinch.state === "closed";
             return { id: track.id, point: track.tip, edge, closed, pending:track.pinch.pending ? clamp((time-track.pinch.pending.time)/INTENT.pinchConfirmMs,0,1) : 0, landmarks, recovered, unseen:track.filter.unseen, reliable, pose:foreshortened || recovered.size ? "neutral" : pose, ratio,

@@ -1,4 +1,5 @@
 import { Box3, Vector3 } from "./vendor/three/build/three.module.min.js";
+import { Service } from "./service.mjs";
 import { clamp } from "./depth.mjs";
 
 // Each level exposes its immediate assemblies. Decorative meshes inherit their owner's label.
@@ -18,11 +19,17 @@ export class Inspection {
         });
         this.path = [];
         this.opening = 0;
+        this.service = new Service(this);
     }
 
     get choices() {
         if (!this.level) return [this.bench.tray];
-        const children = this.bench.parts.filter(p => p.parent === this.level);
+        if (this.service.inChassis && this.service.side === "bottom") return [this.bench.cover];
+        if (this.service.inChassis) return [
+            this.bench.board,this.bench.cooler,this.bench.plug,this.bench.battery,this.bench.cover,
+            ...(this.service.removed.has(this.bench.cooler) ? [this.bench.tim] : []),
+        ];
+        const children = this.bench.parts.filter(p => p.parent === this.level && p !== this.bench.cover);
         if (this.level !== this.bench.board) children.push(this.level);
         return children;
     }
@@ -31,7 +38,7 @@ export class Inspection {
         if (part === this.bench.tray && !this.level) return "Ноутбук";
         if (part === this.level) {
             return {
-                cpu: "Подложка процессора", ram: "Плата модуля", ssd: "Плата накопителя",
+                die: "Кремний", cpu: "Подложка процессора", ram: "Плата модуля", ssd: "Плата накопителя",
                 laminate: "Стеклотекстолит", battery: "Корпус батареи", cooler: "Тепловая трубка и основание",
                 display: "Шарнир", vrm: "Основание модуля", fan: "Корпус вентилятора",
             }[part.id] ?? part.name;
@@ -44,6 +51,9 @@ export class Inspection {
     }
 
     get canOpen() {
+        if (this.service.inChassis && this.target === this.bench.cover) return false;
+        if (this.service.inChassis && this.target === this.bench.board && !this.service.removed.has(this.bench.cooler))
+            return false;
         return Boolean(this.target && this.target !== this.level && this.bench.parts.some(p => p.parent === this.target));
     }
 
@@ -57,6 +67,10 @@ export class Inspection {
     }
 
     back() {
+        if (this.service.inChassis) {
+            if (this.service.side === "bottom") { this.reset(); return true; }
+            return false;
+        }
         const previous = this.path.pop();
         if (!previous) return false;
         Object.assign(this, previous);
@@ -65,6 +79,7 @@ export class Inspection {
     }
 
     reset() {
+        this.service.clear();
         this.path = [];
         this.level = this.selection = null;
         this.show();
@@ -72,26 +87,45 @@ export class Inspection {
 
     owner(part) {
         if (!this.level) return this.bench.tray;
+        if (this.service.inChassis) {
+            if (this.service.side === "bottom") return part === this.bench.cover ? part : null;
+            if ([this.bench.plug,this.bench.tim,this.bench.cover].includes(part)) return part;
+        }
+        if (part === this.bench.cover && this.level === this.bench.tray) return this.bench.tray;
         if (part === this.level) return part === this.bench.board ? this.bench.laminate : part;
         while (part && part.parent !== this.level) part = part.parent;
         return part;
     }
 
-    hit(point) {
-        const ray = this.scene.ray;
-        ray.setFromCamera({x:point.x * 2 - 1, y:1 - point.y * 2}, this.scene.camera);
-        const first = ray.intersectObjects(this.targets, false)[0];
-        if (!first) return null;
-        return this.owner(first.object.userData.inspectionOwner);
+    pick(point, near = false) {
+        const {ray, camera, width, height} = this.scene;
+        const offsets = near && width && height ? [[0,0],[-9,0],[9,0],[0,-9],[0,9]] : [[0,0]];
+        for (const [x,y] of offsets) {
+            ray.setFromCamera({x:point.x*2-1+2*x/(width||1), y:1-point.y*2-2*y/(height||1)}, camera);
+            for (const hit of ray.intersectObjects(this.targets, false)) {
+                const part = this.owner(hit.object.userData.inspectionOwner);
+                if (part) return {part, contact:hit.point};
+            }
+        }
+        return null;
     }
 
-    highlight(hover) {
-        if (this.hover === hover && this.lit === this.selection) return;
+    hit(point) {
+        return this.pick(point)?.part ?? null;
+    }
+
+    highlight(hover, force = false) {
+        if (!force && this.hover === hover && this.lit === this.selection) return;
         this.hover = hover;
         this.lit = this.selection;
         for (const part of this.bench.parts) {
             const owner = this.owner(part);
-            const color = owner && owner === hover ? 0x24535d : owner && owner === this.selection ? 0x173e48 : 0;
+            const {fault, grip, inChassis} = this.service;
+            let color = 0;
+            if (owner && owner === grip?.part) color = grip.paused ? 0x99642f : 0x1e705d;
+            else if (owner === fault?.part && inChassis) color = fault.checked ? 0x146649 : 0x8d4114;
+            else if (owner && owner === hover) color = 0x24535d;
+            else if (owner && owner === this.selection) color = 0x173e48;
             part.body.material.emissive.setHex(color);
         }
         this.scene.contentDirty = true;
@@ -99,16 +133,33 @@ export class Inspection {
 
     show() {
         const b = this.bench;
+        this.service.connections(null);
         // Keep the exterior thin and expand component heights in close-up views.
         const exterior = !this.level || this.level === b.tray;
         b.root.scale.set(1, exterior ? .246 : 1, exterior ? .92 : 1);
         b.screen.scale.y = 1 / b.root.scale.y;
         b.root.position.y = this.level === b.laminate ? 1.25 : 0;
-        const visible = object => !this.level || b.inBranch(object.userData.inspectionOwner, this.level);
+        const microscope = this.level === b.cpu || this.level?.id === "die";
+        const underside = this.service.inChassis && this.service.side === "bottom";
+        if (this.scene.floor) this.scene.floor.visible = !microscope && !underside;
+        this.scene.orbitRange = underside ? [1.69,2.98] : microscope ? [.20,2.96] : null;
+        const visible = object => {
+            const owner = object.userData.inspectionOwner;
+            if (owner.educational && this.level !== owner.parent) return false;
+            if (underside) {
+                // Keep the exposed backside when the cover moves. Top-side
+                // packages and their details are hidden behind the substrate.
+                return owner === b.cover || owner === b.tray ||
+                    object === b.board.body || object === b.battery.body || owner.id.startsWith("io");
+            }
+            if (this.service.inChassis) return this.service.visible(owner);
+            return !this.level || b.inBranch(owner,this.level);
+        };
         for (const object of this.visuals) object.visible = visible(object);
         this.targets = this.visuals.filter(object => object.visible && object.isMesh);
         b.animation = b.parts.map(p => {
             const pos = p.home.clone();
+            if (this.service.inChassis) return {p,pos:this.service.position(p).clone()};
             if (p.parent === this.level && this.level && this.level !== b.board) {
                 pos.add(p.offset);
             }
@@ -131,8 +182,13 @@ export class Inspection {
         b.parts.forEach((p,i) => p.node.position.copy(current[i]));
         b.root.updateWorldMatrix(true,true);
         this.bounds = bounds;
-        this.chassis = exterior;
+        this.chassis = exterior && !this.service.inChassis;
         if (!this.chassis) this.opening = 1;
+        if (this.service.inChassis) {
+            b.animation.forEach(({p,pos}) => p.node.position.copy(pos));
+            b.root.updateWorldMatrix(true,true);
+            b.animation = null;
+        }
         this.frame();
         this.hover = this.lit = undefined;
         this.highlight(null);
@@ -175,7 +231,7 @@ export class Inspection {
             if (!this.level) {
                 for (const mesh of this.visuals) {
                     const owner = mesh.userData.inspectionOwner;
-                    if ((b.inBranch(owner, b.board) && !owner.id.startsWith("io")) || b.inBranch(owner, b.battery) || b.inBranch(owner, b.cooler))
+                    if ((b.inBranch(owner, b.board) && !owner.id.startsWith("io")) || b.inBranch(owner, b.battery) || b.inBranch(owner, b.cooler) || owner === b.tim)
                         mesh.visible = false;
                 }
                 this.targets = this.targets.filter(mesh => mesh.visible);
@@ -187,8 +243,10 @@ export class Inspection {
     frame() {
         const scene = this.scene;
         // Fit from a repeatable angle even after an orbit, including portrait viewports.
-        const stacked = this.level && /^(cpu|ram|dram[0-9]+|ssd|nand|battery|laminate)$/.test(this.level.id);
-        const direction = stacked ? new Vector3(1, 2.65, 8)
+        const stacked = this.level && /^(die|cpu|ram|dram[0-9]+|ssd|nand|battery|laminate)$/.test(this.level.id);
+        const direction = this.service.inChassis && this.service.side === "bottom" ? new Vector3(1,-9,3.8)
+            : this.level?.id === "die" ? new Vector3(.55,-2.75,8)
+            : stacked ? new Vector3(1, 2.65, 8)
             : this.level && this.level.id !== "display"
             ? new Vector3(0.75, 9, 5.6)
             : new Vector3(4.2, 4.1, 8.6);

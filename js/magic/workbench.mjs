@@ -429,16 +429,18 @@ export class Workbench {
         }
         for (const p of this.parts) {
             const m = p.body.material;
-            const transparent = xray && (p === this.lid || p === this.board || p === this.laminate);
+            const translucency = p.id === "bumps" ? .46 : p.id === "dielectric" ? .60 : 1;
+            const opacity = xray && (p === this.lid || p === this.board || p === this.laminate) ? .15 : translucency;
+            const transparent = opacity < 1;
             if (m.transparent !== transparent) {
                 m.transparent = transparent;
                 m.needsUpdate = true;
             }
-            m.opacity = m.transparent ? 0.15 : 1;
+            m.opacity = opacity;
             m.depthWrite = !m.transparent;
             m.color.copy(p.original);
             if (thermal) {
-                const power = { cpu: 53, die: 62, lid: 45, gpu: 49, ram: 19, ssd: 24 }[p.id] ?? 9;
+                const power = { cpu: 53, die: 62, compound: 45, gpu: 49, ram: 19, ssd: 24 }[p.id] ?? 9;
                 const target = 24 + power * this.load * (this.cooling ? 0.76 : 1.35);
                 p.temp += (target - p.temp) * (1 - Math.exp(-elapsed / 2));
                 m.color.copy(heatColor.setHSL(0.62 - 0.62 * clamp((p.temp - 24) / 65, 0, 1), 0.85, 0.49));
